@@ -1,0 +1,6 @@
+{
+  "name": "Runledger",
+  "description": "Local-first discrete-event business simulation workbench with deterministic rules, seeded probability, invariant checking, and scenario comparison.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

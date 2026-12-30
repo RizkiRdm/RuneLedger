@@ -1,0 +1,519 @@
+/**
+ * Scenario Configuration & Interactive Simulation Controls (CAP-004, CAP-005, CAP-006).
+ * Clearly separates configured assumptions from simulated engine outcomes.
+ */
+
+import {
+  Copy,
+  Layers,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Square,
+  StepForward,
+  Trash2,
+} from 'lucide-react';
+import type {
+  BusinessModel,
+  DemandSourceConfig,
+  InventoryConfig,
+  PaymentConfig,
+  ProcessorConfig,
+  ScenarioConfig,
+  SimulationResult,
+  SimulationStatus,
+  ValidationResult,
+} from '../domain/types';
+
+interface ScenarioRunViewProps {
+  model: BusinessModel;
+  scenarios: ScenarioConfig[];
+  activeScenario: ScenarioConfig;
+  validation: ValidationResult;
+  sessionStatus: SimulationStatus;
+  liveProgress: { processedEvents: number; queuedEvents: number; currentTimeHours: number } | null;
+  latestRun: SimulationResult | null;
+  onSelectScenario: (id: string) => void;
+  onUpdateScenario: (id: string, updater: (prev: ScenarioConfig) => ScenarioConfig) => void;
+  onDuplicateScenario: (id: string) => void;
+  onDeleteScenario: (id: string) => void;
+  onRunFull: () => void;
+  onStartStepped: () => void;
+  onPauseResume: () => void;
+  onStepTen: () => void;
+  onStop: () => void;
+  onRunBatch: (count: number) => void;
+}
+
+export function ScenarioRunView({
+  model,
+  scenarios,
+  activeScenario,
+  validation,
+  sessionStatus,
+  liveProgress,
+  latestRun,
+  onSelectScenario,
+  onUpdateScenario,
+  onDuplicateScenario,
+  onDeleteScenario,
+  onRunFull,
+  onStartStepped,
+  onPauseResume,
+  onStepTen,
+  onStop,
+  onRunBatch,
+}: ScenarioRunViewProps) {
+  const demandBase = model.components.find((c) => c.type === 'demand_source')?.config as
+    | DemandSourceConfig
+    | undefined;
+  const invBase = model.components.find((c) => c.type === 'inventory')?.config as
+    | InventoryConfig
+    | undefined;
+  const procBase = model.components.find((c) => c.type === 'processor')?.config as
+    | ProcessorConfig
+    | undefined;
+  const payBase = model.components.find((c) => c.type === 'payment')?.config as
+    | PaymentConfig
+    | undefined;
+
+  const ov = activeScenario.overrides;
+  const isActiveSession = sessionStatus === 'running' || sessionStatus === 'paused';
+
+  const setOverride = (key: keyof ScenarioConfig['overrides'], value: number | boolean | undefined) => {
+    onUpdateScenario(activeScenario.id, (prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      overrides: {
+        ...prev.overrides,
+        [key]: value,
+      },
+    }));
+  };
+
+  return (
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      {/* Left column: Scenario list */}
+      <aside className="space-y-4 lg:col-span-4">
+        <div className="rounded-[14px] border border-[#e5e5e5] bg-white p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[16px] font-medium text-black">Scenarios</h2>
+            <button
+              type="button"
+              onClick={() => onDuplicateScenario(activeScenario.id)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[#e5e5e5] bg-white px-2.5 text-[12px] font-medium text-[#171717] hover:bg-[#f5f5f5]"
+            >
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              Duplicate
+            </button>
+          </div>
+          <p className="mt-1 text-[13px] text-[#737373]">
+            Duplicating preserves your original scenario so you can compare parameter changes safely.
+          </p>
+
+          <ul className="mt-4 space-y-2">
+            {scenarios.map((sc) => {
+              const selected = sc.id === activeScenario.id;
+              return (
+                <li
+                  key={sc.id}
+                  className={`flex items-center justify-between gap-2 rounded-[10px] border p-3 transition-colors ${
+                    selected
+                      ? 'border-black bg-[#fafafa]'
+                      : 'border-[#e5e5e5] bg-white hover:bg-[#fafafa]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectScenario(sc.id)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="truncate text-[14px] font-medium text-black">
+                      {sc.name}
+                    </div>
+                    <div className="mt-0.5 text-[12px] text-[#737373] tabular-nums">
+                      Seed {sc.seed} · Max {sc.maxEvents.toLocaleString()} events
+                    </div>
+                  </button>
+                  {scenarios.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteScenario(sc.id)}
+                      aria-label={`Delete scenario ${sc.name}`}
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[#737373] hover:bg-[#fef2f2] hover:text-[#dc2626]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+
+        {/* Execution Controls card */}
+        <div className="rounded-[14px] border border-[#e5e5e5] bg-white p-5">
+          <h2 className="text-[16px] font-medium text-black">Execution Controls</h2>
+          <p className="mt-1 text-[13px] text-[#737373]">
+            Run to completion or step through the event queue interactively.
+          </p>
+
+          <div className="mt-4 flex flex-col gap-2">
+            <button
+              type="button"
+              disabled={!validation.valid}
+              onClick={onRunFull}
+              className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[26px] bg-black px-4 text-[14px] font-medium text-[#fafafa] transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              Run Simulation
+            </button>
+
+            {!isActiveSession ? (
+              <button
+                type="button"
+                disabled={!validation.valid}
+                onClick={onStartStepped}
+                className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[8px] bg-[#f5f5f5] px-3 text-[13px] font-medium text-[#171717] transition-colors hover:bg-[#eaeaea] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <StepForward className="h-3.5 w-3.5" aria-hidden="true" />
+                Start Step-by-Step Session
+              </button>
+            ) : (
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={onPauseResume}
+                  className="inline-flex h-9 items-center justify-center gap-1 rounded-[8px] bg-[#f5f5f5] px-2 text-[12px] font-medium text-[#171717] hover:bg-[#eaeaea]"
+                >
+                  {sessionStatus === 'paused' ? (
+                    <>
+                      <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                      Resume
+                    </>
+                  ) : (
+                    <>
+                      <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                      Pause
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={sessionStatus === 'paused'}
+                  onClick={onStepTen}
+                  className="inline-flex h-9 items-center justify-center gap-1 rounded-[8px] bg-[#f5f5f5] px-2 text-[12px] font-medium text-[#171717] hover:bg-[#eaeaea] disabled:opacity-40"
+                >
+                  <StepForward className="h-3.5 w-3.5" aria-hidden="true" />
+                  +10
+                </button>
+                <button
+                  type="button"
+                  onClick={onStop}
+                  className="inline-flex h-9 items-center justify-center gap-1 rounded-[8px] border border-[#fecaca] bg-[#fef2f2] px-2 text-[12px] font-medium text-[#991b1b] hover:bg-[#fee2e2]"
+                >
+                  <Square className="h-3 w-3" aria-hidden="true" />
+                  Stop
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={!validation.valid}
+              onClick={() => onRunBatch(20)}
+              className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[8px] border border-[#e5e5e5] bg-white px-3 text-[13px] font-medium text-[#171717] transition-colors hover:bg-[#f5f5f5] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+              Run 20 Seeded Repeats
+            </button>
+          </div>
+
+          {!validation.valid && (
+            <p className="mt-3 text-[12px] text-[#dc2626]">
+              Resolve validation errors in Model Builder before running.
+            </p>
+          )}
+
+          {liveProgress && isActiveSession && (
+            <div className="mt-4 rounded-[10px] bg-[#f5f5f5] p-3 text-[12px] text-[#171717] tabular-nums">
+              <div className="font-medium">
+                Session status: {sessionStatus === 'paused' ? 'Paused' : 'Running'}
+              </div>
+              <div className="mt-1 text-[#737373]">
+                Processed: {liveProgress.processedEvents} · Queued: {liveProgress.queuedEvents} · Time: h{liveProgress.currentTimeHours.toFixed(2)}
+              </div>
+            </div>
+          )}
+
+          {latestRun && (
+            <div className="mt-4 border-t border-[#e5e5e5] pt-3 text-[12px] text-[#737373]">
+              Last run: <strong className="font-medium text-black">{latestRun.status.replaceAll('_', ' ')}</strong> · {latestRun.metrics.fulfilledOrders} fulfilled · {latestRun.metrics.violationCount} violations
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* Right column: Configured Assumptions Form */}
+      <div className="space-y-6 lg:col-span-8">
+        <div className="rounded-[14px] border border-[#e5e5e5] bg-white p-6">
+          <div className="flex flex-col gap-2 border-b border-[#e5e5e5] pb-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="text-[12px] text-[#737373]">Configured assumptions (editable)</div>
+              <h2 className="text-[18px] font-semibold tracking-tight text-black">
+                {activeScenario.name}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateScenario(activeScenario.id, (prev) => ({
+                  ...prev,
+                  overrides: {},
+                }))
+              }
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-[#e5e5e5] bg-white px-2.5 text-[12px] font-medium text-[#737373] hover:text-black"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              Reset overrides to model
+            </button>
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="scen-name"
+                className="block text-[12px] font-medium text-[#737373]"
+              >
+                Scenario name
+              </label>
+              <input
+                id="scen-name"
+                type="text"
+                value={activeScenario.name}
+                onChange={(e) =>
+                  onUpdateScenario(activeScenario.id, (prev) => ({
+                    ...prev,
+                    name: e.target.value,
+                  }))
+                }
+                className="mt-1 h-9 w-full rounded-[8px] border border-[#e5e5e5] px-3 text-[14px] font-medium text-black focus:border-black focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="scen-seed"
+                className="block text-[12px] font-medium text-[#737373]"
+              >
+                Random seed (for reproducibility)
+              </label>
+              <div className="mt-1 flex gap-2">
+                <input
+                  id="scen-seed"
+                  type="text"
+                  value={activeScenario.seed}
+                  onChange={(e) =>
+                    onUpdateScenario(activeScenario.id, (prev) => ({
+                      ...prev,
+                      seed: e.target.value,
+                    }))
+                  }
+                  className="h-9 flex-1 rounded-[8px] border border-[#e5e5e5] px-3 font-mono text-[13px] text-black focus:border-black focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateScenario(activeScenario.id, (prev) => ({
+                      ...prev,
+                      seed: String(Math.floor(Date.now() % 100000)),
+                    }))
+                  }
+                  title="Generate new seed"
+                  className="inline-flex h-9 items-center gap-1 rounded-[8px] bg-[#f5f5f5] px-3 text-[12px] font-medium text-[#171717] hover:bg-[#eaeaea]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  New
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <label htmlFor="ov-stock" className="block text-[12px] font-medium text-[#737373]">
+                Initial inventory (units)
+              </label>
+              <input
+                id="ov-stock"
+                type="number"
+                min={0}
+                value={ov.initialStock ?? invBase?.initialStock ?? 0}
+                onChange={(e) => setOverride('initialStock', Number(e.target.value))}
+                className="mt-1 h-9 w-full rounded-[8px] border border-[#e5e5e5] px-3 text-[14px] tabular-nums text-black focus:border-black focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="ov-orders" className="block text-[12px] font-medium text-[#737373]">
+                Incoming demand (orders)
+              </label>
+              <input
+                id="ov-orders"
+                type="number"
+                min={1}
+                max={50000}
+                value={ov.totalOrders ?? demandBase?.totalOrders ?? 1}
+                onChange={(e) => setOverride('totalOrders', Math.round(Number(e.target.value)))}
+                className="mt-1 h-9 w-full rounded-[8px] border border-[#e5e5e5] px-3 text-[14px] tabular-nums text-black focus:border-black focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="ov-cap" className="block text-[12px] font-medium text-[#737373]">
+                Processing capacity (orders/hr)
+              </label>
+              <input
+                id="ov-cap"
+                type="number"
+                min={1}
+                value={ov.capacityPerHour ?? procBase?.capacityPerHour ?? 1}
+                onChange={(e) => setOverride('capacityPerHour', Math.round(Number(e.target.value)))}
+                className="mt-1 h-9 w-full rounded-[8px] border border-[#e5e5e5] px-3 text-[14px] tabular-nums text-black focus:border-black focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="ov-fail" className="block text-[12px] font-medium text-[#737373]">
+                Payment failure probability (0–1)
+              </label>
+              <input
+                id="ov-fail"
+                type="number"
+                step={0.01}
+                min={0}
+                max={1}
+                value={ov.failureProbability ?? payBase?.failureProbability ?? 0}
+                onChange={(e) => setOverride('failureProbability', Number(e.target.value))}
+                className="mt-1 h-9 w-full rounded-[8px] border border-[#e5e5e5] px-3 text-[14px] tabular-nums text-black focus:border-black focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="ov-price" className="block text-[12px] font-medium text-[#737373]">
+                Unit price ($)
+              </label>
+              <input
+                id="ov-price"
+                type="number"
+                step={0.5}
+                min={0}
+                value={ov.unitPrice ?? invBase?.unitPrice ?? 0}
+                onChange={(e) => setOverride('unitPrice', Number(e.target.value))}
+                className="mt-1 h-9 w-full rounded-[8px] border border-[#e5e5e5] px-3 text-[14px] tabular-nums text-black focus:border-black focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="ov-cost" className="block text-[12px] font-medium text-[#737373]">
+                Unit cost ($)
+              </label>
+              <input
+                id="ov-cost"
+                type="number"
+                step={0.5}
+                min={0}
+                value={ov.unitCost ?? invBase?.unitCost ?? 0}
+                onChange={(e) => setOverride('unitCost', Number(e.target.value))}
+                className="mt-1 h-9 w-full rounded-[8px] border border-[#e5e5e5] px-3 text-[14px] tabular-nums text-black focus:border-black focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="flex items-start gap-2.5 rounded-[10px] border border-[#e5e5e5] bg-[#fafafa] p-3 text-[13px]">
+              <input
+                type="checkbox"
+                checked={ov.allowOversell ?? invBase?.allowOversell ?? false}
+                onChange={(e) => setOverride('allowOversell', e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-black"
+              />
+              <span>
+                <span className="font-medium text-black">Allow overselling</span>
+                <span className="block text-[12px] text-[#737373]">
+                  Disables negative-stock guard to demonstrate invariant violation detection.
+                </span>
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2.5 rounded-[10px] border border-[#e5e5e5] bg-[#fafafa] p-3 text-[13px]">
+              <input
+                type="checkbox"
+                checked={ov.enforceHardCapacity ?? procBase?.enforceHardCapacity ?? true}
+                onChange={(e) => setOverride('enforceHardCapacity', e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-black"
+              />
+              <span>
+                <span className="font-medium text-black">Enforce hourly capacity limit</span>
+                <span className="block text-[12px] text-[#737373]">
+                  Defers excess orders to the next simulated hour when throughput is full.
+                </span>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        {/* Safety Resource Limits */}
+        <div className="rounded-[14px] border border-[#e5e5e5] bg-white p-6">
+          <h3 className="text-[15px] font-medium text-black">
+            Execution Resource Limits
+          </h3>
+          <p className="mt-1 text-[13px] text-[#737373]">
+            Stops runaway event scheduling safely without corrupting your saved project.
+          </p>
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="lim-events" className="block text-[12px] font-medium text-[#737373]">
+                Max scheduled events
+              </label>
+              <input
+                id="lim-events"
+                type="number"
+                min={10}
+                max={100000}
+                value={activeScenario.maxEvents}
+                onChange={(e) =>
+                  onUpdateScenario(activeScenario.id, (prev) => ({
+                    ...prev,
+                    maxEvents: Math.round(Number(e.target.value)),
+                  }))
+                }
+                className="mt-1 h-9 w-full rounded-[8px] border border-[#e5e5e5] px-3 text-[14px] tabular-nums text-black focus:border-black focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="lim-time" className="block text-[12px] font-medium text-[#737373]">
+                Max simulated duration (hours)
+              </label>
+              <input
+                id="lim-time"
+                type="number"
+                min={1}
+                max={1000}
+                value={activeScenario.maxTimeHours}
+                onChange={(e) =>
+                  onUpdateScenario(activeScenario.id, (prev) => ({
+                    ...prev,
+                    maxTimeHours: Number(e.target.value),
+                  }))
+                }
+                className="mt-1 h-9 w-full rounded-[8px] border border-[#e5e5e5] px-3 text-[14px] tabular-nums text-black focus:border-black focus:outline-none"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

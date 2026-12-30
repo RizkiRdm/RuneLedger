@@ -1,0 +1,218 @@
+/**
+ * Side-by-side Scenario Comparison view (CAP-007, REQ-015).
+ * Explicitly labels units, assumptions, deltas, and missing (unrun) metrics.
+ */
+
+import { useState } from 'react';
+import { Play } from 'lucide-react';
+import type { ScenarioConfig, SimulationResult } from '../domain/types';
+import { formatMoney, formatPercent } from '../utils/format';
+
+interface CompareViewProps {
+  scenarios: ScenarioConfig[];
+  runsByScenario: Record<string, SimulationResult[]>;
+  onRunScenario: (scenarioId: string) => void;
+}
+
+export function CompareView({
+  scenarios,
+  runsByScenario,
+  onRunScenario,
+}: CompareViewProps) {
+  const [leftId, setLeftId] = useState<string>(scenarios[0]?.id ?? '');
+  const [rightId, setRightId] = useState<string>(
+    scenarios[1]?.id ?? scenarios[0]?.id ?? ''
+  );
+
+  const leftScenario = scenarios.find((s) => s.id === leftId) ?? scenarios[0];
+  const rightScenario = scenarios.find((s) => s.id === rightId) ?? scenarios[0];
+  const leftRun = leftScenario ? runsByScenario[leftScenario.id]?.[0] ?? null : null;
+  const rightRun = rightScenario ? runsByScenario[rightScenario.id]?.[0] ?? null : null;
+
+  const currency = leftRun?.assumptions.currency ?? rightRun?.assumptions.currency ?? 'USD';
+
+  const metricRows: Array<{
+    label: string;
+    unit: string;
+    getVal: (r: SimulationResult) => number;
+    format?: (v: number) => string;
+  }> = [
+    { label: 'Incoming orders', unit: 'orders', getVal: (r) => r.metrics.incomingOrders },
+    { label: 'Fulfilled orders', unit: 'orders', getVal: (r) => r.metrics.fulfilledOrders },
+    { label: 'Rejected orders', unit: 'orders', getVal: (r) => r.metrics.rejectedOrders },
+    { label: 'Failed payments', unit: 'payments', getVal: (r) => r.metrics.failedPayments },
+    { label: 'Remaining inventory', unit: 'units', getVal: (r) => r.metrics.remainingInventory },
+    {
+      label: 'Gross revenue',
+      unit: currency,
+      getVal: (r) => r.metrics.grossRevenue,
+      format: (v) => formatMoney(v, currency),
+    },
+    {
+      label: 'Total cost',
+      unit: currency,
+      getVal: (r) => r.metrics.totalCost,
+      format: (v) => formatMoney(v, currency),
+    },
+    {
+      label: 'Net margin',
+      unit: currency,
+      getVal: (r) => r.metrics.netMargin,
+      format: (v) => formatMoney(v, currency),
+    },
+    { label: 'Processed events', unit: 'events', getVal: (r) => r.metrics.processedEventCount },
+    { label: 'Invariant violations', unit: 'violations', getVal: (r) => r.metrics.violationCount },
+  ];
+
+  const assumptionRows: Array<{
+    label: string;
+    getVal: (r: SimulationResult) => string;
+  }> = [
+    { label: 'Random seed', getVal: (r) => r.assumptions.seed },
+    { label: 'Starting inventory', getVal: (r) => `${r.assumptions.initialStock} units` },
+    { label: 'Incoming demand', getVal: (r) => `${r.assumptions.totalOrders} orders` },
+    { label: 'Processing capacity', getVal: (r) => `${r.assumptions.capacityPerHour} / hr` },
+    { label: 'Payment failure prob', getVal: (r) => formatPercent(r.assumptions.failureProbability) },
+    { label: 'Oversell allowed', getVal: (r) => (r.assumptions.allowOversell ? 'Yes' : 'No') },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 gap-4 rounded-[14px] border border-[#e5e5e5] bg-white p-5 md:grid-cols-2">
+        <div>
+          <label htmlFor="cmp-left" className="block text-[12px] font-medium text-[#737373]">
+            Scenario A (baseline)
+          </label>
+          <div className="mt-1 flex gap-2">
+            <select
+              id="cmp-left"
+              value={leftScenario?.id ?? ''}
+              onChange={(e) => setLeftId(e.target.value)}
+              className="h-10 min-w-0 flex-1 rounded-[8px] border border-[#e5e5e5] bg-white px-3 text-[14px] text-black focus:border-black focus:outline-none sm:h-9"
+            >
+              {scenarios.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            {leftScenario && (
+              <button
+                type="button"
+                onClick={() => onRunScenario(leftScenario.id)}
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-[8px] bg-[#f5f5f5] px-3 text-[12px] font-medium text-[#171717] hover:bg-[#eaeaea]"
+              >
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                Run A
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="cmp-right" className="block text-[12px] font-medium text-[#737373]">
+            Scenario B (variant)
+          </label>
+          <div className="mt-1 flex gap-2">
+            <select
+              id="cmp-right"
+              value={rightScenario?.id ?? ''}
+              onChange={(e) => setRightId(e.target.value)}
+              className="h-10 min-w-0 flex-1 rounded-[8px] border border-[#e5e5e5] bg-white px-3 text-[14px] text-black focus:border-black focus:outline-none sm:h-9"
+            >
+              {scenarios.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            {rightScenario && (
+              <button
+                type="button"
+                onClick={() => onRunScenario(rightScenario.id)}
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-[8px] bg-[#f5f5f5] px-3 text-[12px] font-medium text-[#171717] hover:bg-[#eaeaea]"
+              >
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                Run B
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Outcomes Comparison Table */}
+      <div className="overflow-x-auto rounded-[14px] border border-[#e5e5e5] bg-white">
+        <table className="w-full min-w-[640px] text-left text-[13px]">
+          <thead className="border-b border-[#e5e5e5] bg-[#fafafa] text-[12px] font-medium text-[#737373]">
+            <tr>
+              <th className="px-5 py-3">Simulated Outcome</th>
+              <th className="px-5 py-3 text-right">
+                {leftScenario?.name ?? 'Scenario A'}
+              </th>
+              <th className="px-5 py-3 text-right">
+                {rightScenario?.name ?? 'Scenario B'}
+              </th>
+              <th className="px-5 py-3 text-right">Delta (B − A)</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#e5e5e5]">
+            {metricRows.map((row) => {
+              const va = leftRun ? row.getVal(leftRun) : null;
+              const vb = rightRun ? row.getVal(rightRun) : null;
+              const fmt = row.format ?? ((v: number) => v.toLocaleString());
+              const delta = va !== null && vb !== null ? vb - va : null;
+              const sign = delta !== null && delta > 0 ? '+' : '';
+              return (
+                <tr key={row.label}>
+                  <td className="px-5 py-3 font-medium text-black">
+                    {row.label}{' '}
+                    <span className="font-normal text-[#737373]">({row.unit})</span>
+                  </td>
+                  <td className="px-5 py-3 text-right tabular-nums text-[#171717]">
+                    {va !== null ? fmt(va) : <span className="text-[#737373]">Not run</span>}
+                  </td>
+                  <td className="px-5 py-3 text-right tabular-nums text-[#171717]">
+                    {vb !== null ? fmt(vb) : <span className="text-[#737373]">Not run</span>}
+                  </td>
+                  <td className="px-5 py-3 text-right font-medium tabular-nums text-[#171717]">
+                    {delta !== null ? (
+                      `${sign}${fmt(delta)}`
+                    ) : (
+                      <span className="font-normal text-[#737373]">—</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Assumptions Comparison */}
+      <div className="overflow-x-auto rounded-[14px] border border-[#e5e5e5] bg-white">
+        <table className="w-full min-w-[640px] text-left text-[13px]">
+          <thead className="border-b border-[#e5e5e5] bg-[#fafafa] text-[12px] font-medium text-[#737373]">
+            <tr>
+              <th className="px-5 py-3">Configured Assumption</th>
+              <th className="px-5 py-3 text-right">Scenario A</th>
+              <th className="px-5 py-3 text-right">Scenario B</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#e5e5e5]">
+            {assumptionRows.map((row) => (
+              <tr key={row.label}>
+                <td className="px-5 py-2.5 text-[#171717]">{row.label}</td>
+                <td className="px-5 py-2.5 text-right font-mono text-[12px] tabular-nums text-[#171717]">
+                  {leftRun ? row.getVal(leftRun) : 'Not run'}
+                </td>
+                <td className="px-5 py-2.5 text-right font-mono text-[12px] tabular-nums text-[#171717]">
+                  {rightRun ? row.getVal(rightRun) : 'Not run'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
