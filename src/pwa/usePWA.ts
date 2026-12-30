@@ -34,10 +34,12 @@ export interface PWAController {
   isIOS: boolean;
   isOnline: boolean;
   showIOSGuide: boolean;
+  needRefresh: boolean;
   notifications: PWANotification[];
   triggerInstall: () => Promise<void>;
   dismissBanner: () => void;
   closeIOSGuide: () => void;
+  applyPwaUpdate: () => Promise<void>;
   dismissNotificationById: (id: PWANotificationKind) => void;
   handleNotificationAction: (id: PWANotificationKind) => Promise<void>;
 }
@@ -51,7 +53,8 @@ function getSafeLocalStorage(): Storage | null {
   }
 }
 
-export function usePWA(): PWAController {
+export function usePWA(options?: { suppressUpdateNotification?: boolean }): PWAController {
+  const suppressUpdateNotification = options?.suppressUpdateNotification ?? false;
   const [deferredPrompt, setDeferredPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState<boolean>(() => {
@@ -124,10 +127,10 @@ export function usePWA(): PWAController {
   }, [offlineReady, pushNotification, setOfflineReady]);
 
   useEffect(() => {
-    if (needRefresh) {
+    if (needRefresh && !suppressUpdateNotification) {
       pushNotification('update-available');
     }
-  }, [needRefresh, pushNotification]);
+  }, [needRefresh, pushNotification, suppressUpdateNotification]);
 
   // Listen for browser install prompt & appinstalled confirmation
   useEffect(() => {
@@ -263,6 +266,12 @@ export function usePWA(): PWAController {
     bannerDismissed,
   });
 
+  const applyPwaUpdate = useCallback(async () => {
+    dismissNotificationById('update-available');
+    setNeedRefresh(false);
+    await updateServiceWorker(true);
+  }, [dismissNotificationById, setNeedRefresh, updateServiceWorker]);
+
   return {
     installMode,
     showHeaderInstallButton,
@@ -271,10 +280,12 @@ export function usePWA(): PWAController {
     isIOS,
     isOnline,
     showIOSGuide,
+    needRefresh,
     notifications,
     triggerInstall,
     dismissBanner,
     closeIOSGuide: () => setShowIOSGuide(false),
+    applyPwaUpdate,
     dismissNotificationById: (id) => {
       if (id === 'update-available') {
         setNeedRefresh(false);

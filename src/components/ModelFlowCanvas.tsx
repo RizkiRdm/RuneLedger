@@ -40,6 +40,9 @@ import {
   type FlowPlaybackVisualState,
 } from '../domain/flowAdapter';
 import type { BusinessModel } from '../domain/types';
+import type { PlaybackSpeed } from '../engine/playback';
+import type { CompiledJuiceFrame } from '../engine/tokenJourneys';
+import { AnimeTokenOverlay } from './AnimeTokenOverlay';
 
 export interface ModelFlowCanvasProps {
   model: BusinessModel;
@@ -47,6 +50,9 @@ export interface ModelFlowCanvasProps {
   errorComponentIds: Set<string>;
   playback: FlowPlaybackVisualState | null;
   isPlaybackActive: boolean;
+  juiceFrame?: CompiledJuiceFrame | null;
+  playbackSpeed?: PlaybackSpeed;
+  isPlaybackPaused?: boolean;
   onSelectComponent: (componentId: string) => void;
   onMoveComponent: (
     componentId: string,
@@ -63,7 +69,7 @@ export interface ModelFlowCanvasProps {
   onConnectFeedback: (message: string) => void;
 }
 
-type RFBusinessNode = Node<FlowNodeData, 'businessNode'>;
+type RFBusinessNode = Node<FlowNodeData & { queueDepth?: number }, 'businessNode'>;
 type RFBusinessEdge = Edge<{
   connectionId: string;
   isActive: boolean;
@@ -129,74 +135,94 @@ function BusinessFlowNode({ data }: NodeProps<RFBusinessNode>) {
           : { scale: 1, y: 0 }
       }
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-      className={`panel-shadow relative w-[216px] rounded-[14px] bg-white p-3.5 text-left transition-shadow ${borderClass}`}
+      className={`bezel-outer-sm relative w-[224px] text-left transition-shadow ${borderClass}`}
     >
-      {/* Input handles on left edge */}
-      {data.inPorts.map((port, idx) => (
-        <Handle
-          key={port.id}
-          id={port.id}
-          type="target"
-          position={Position.Left}
-          style={{
-            top: `${((idx + 1) / (data.inPorts.length + 1)) * 100}%`,
-            width: 12,
-            height: 12,
-            background: '#ffffff',
-            border: '2px solid #171717',
-          }}
-          title={`Input: ${port.label} (${port.dataType})`}
-        />
-      ))}
+      <div className="bezel-inner-sm relative p-3.5">
+        {/* Input handles on left edge */}
+        {data.inPorts.map((port, idx) => (
+          <Handle
+            key={port.id}
+            id={port.id}
+            type="target"
+            position={Position.Left}
+            style={{
+              top: `${((idx + 1) / (data.inPorts.length + 1)) * 100}%`,
+              width: 12,
+              height: 12,
+              background: '#ffffff',
+              border: '2px solid #171717',
+            }}
+            title={`Input: ${port.label} (${port.dataType})`}
+          />
+        ))}
 
-      {/* Output handles on right edge */}
-      {data.outPorts.map((port, idx) => (
-        <Handle
-          key={port.id}
-          id={port.id}
-          type="source"
-          position={Position.Right}
-          style={{
-            top: `${((idx + 1) / (data.outPorts.length + 1)) * 100}%`,
-            width: 12,
-            height: 12,
-            background: '#171717',
-            border: '2px solid #ffffff',
-          }}
-          title={`Output: ${port.label} (${port.dataType})`}
-        />
-      ))}
+        {/* Output handles on right edge */}
+        {data.outPorts.map((port, idx) => (
+          <Handle
+            key={port.id}
+            id={port.id}
+            type="source"
+            position={Position.Right}
+            style={{
+              top: `${((idx + 1) / (data.outPorts.length + 1)) * 100}%`,
+              width: 12,
+              height: 12,
+              background: '#171717',
+              border: '2px solid #ffffff',
+            }}
+            title={`Output: ${port.label} (${port.dataType})`}
+          />
+        ))}
 
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[11px] font-medium text-[#737373]">
-            {data.categoryLabel}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[10px] font-medium uppercase tracking-[0.14em] text-[#737373]">
+              {data.categoryLabel}
+            </div>
+            <div className="mt-0.5 truncate text-[14px] font-semibold leading-snug text-black">
+              {data.label}
+            </div>
           </div>
-          <div className="mt-0.5 truncate text-[14px] font-semibold leading-snug text-black">
-            {data.label}
+          <GripVertical
+            className="mt-0.5 h-4 w-4 shrink-0 text-[#a3a3a3]"
+            strokeWidth={1.5}
+            aria-hidden="true"
+          />
+        </div>
+
+        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#f0f0f0] pt-2">
+          <span className="truncate text-[12px] text-[#525252] tabular-nums">
+            {data.metricPreview}
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {typeof data.queueDepth === 'number' && data.queueDepth > 0 && (
+              <span
+                aria-label={`Queue depth ${data.queueDepth}`}
+                className="inline-flex items-center gap-0.5"
+              >
+                {Array.from({ length: Math.min(4, data.queueDepth) }).map((_, i) => (
+                  <span
+                    key={i}
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      data.queueDepth && data.queueDepth >= 4 ? 'bg-[#d97706]' : 'bg-[#0284c7]/70'
+                    }`}
+                  />
+                ))}
+              </span>
+            )}
+            {data.playbackCount > 0 && (
+              <motion.span
+                key={data.playbackCount}
+                initial={prefersReduced ? false : { scale: 0.85, opacity: 0.6 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ duration: 0.16 }}
+                className={`shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums ${accent.countBg}`}
+              >
+                {data.playbackCount}
+              </motion.span>
+            )}
           </div>
         </div>
-        <GripVertical
-          className="mt-0.5 h-4 w-4 shrink-0 text-[#a3a3a3]"
-          aria-hidden="true"
-        />
-      </div>
-
-      <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#f0f0f0] pt-2">
-        <span className="truncate text-[12px] text-[#525252] tabular-nums">
-          {data.metricPreview}
-        </span>
-        {data.playbackCount > 0 && (
-          <motion.span
-            key={data.playbackCount}
-            initial={prefersReduced ? false : { scale: 0.85, opacity: 0.6 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ duration: 0.16 }}
-            className={`shrink-0 rounded-[6px] border px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums ${accent.countBg}`}
-          >
-            {data.playbackCount}
-          </motion.span>
-        )}
       </div>
     </motion.div>
   );
@@ -290,6 +316,9 @@ function FlowCanvasInner({
   errorComponentIds,
   playback,
   isPlaybackActive,
+  juiceFrame = null,
+  playbackSpeed = 1,
+  isPlaybackPaused = false,
   onSelectComponent,
   onMoveComponent,
   onConnectComponents,
@@ -297,6 +326,7 @@ function FlowCanvasInner({
   onConnectFeedback,
 }: ModelFlowCanvasProps) {
   const { fitView } = useReactFlow();
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const dragBaselineRef = useRef<BusinessModel | null>(null);
   const componentCountRef = useRef(model.components.length);
 
@@ -317,13 +347,29 @@ function FlowCanvasInner({
     }
   }, [model.components.length, fitView]);
 
+  const queueByComponent = useMemo(() => {
+    const map = new Map<string, number>();
+    if (juiceFrame) {
+      for (const pulse of juiceFrame.nodePulses) {
+        map.set(pulse.componentId, pulse.queueDepth);
+      }
+    }
+    return map;
+  }, [juiceFrame]);
+
   const { nodes, edges } = useMemo(() => {
     const graph = modelToFlowGraph(model, {
       selectedId,
       errorComponentIds,
       playback,
     });
-    const rfNodes: RFBusinessNode[] = graph.nodes;
+    const rfNodes: RFBusinessNode[] = graph.nodes.map((n) => ({
+      ...n,
+      data: {
+        ...n.data,
+        queueDepth: isPlaybackActive ? queueByComponent.get(n.id) ?? 0 : 0,
+      },
+    }));
     const rfEdges: RFBusinessEdge[] = graph.edges.map((e) => ({
       ...e,
       data: {
@@ -333,7 +379,7 @@ function FlowCanvasInner({
       },
     }));
     return { nodes: rfNodes, edges: rfEdges };
-  }, [model, selectedId, errorComponentIds, playback, onDeleteConnection, isPlaybackActive]);
+  }, [model, selectedId, errorComponentIds, playback, onDeleteConnection, isPlaybackActive, queueByComponent]);
 
   const handleNodesChange: OnNodesChange<RFBusinessNode> = useCallback(
     (changes) => {
@@ -391,7 +437,11 @@ function FlowCanvasInner({
   );
 
   return (
-    <div className="relative h-[460px] w-full overflow-hidden rounded-[14px] border border-[#e5e5e5] bg-[#fafafa] lg:h-[500px]">
+    <div
+      ref={containerRef}
+      data-testid="flow-canvas-container"
+      className="relative h-[460px] w-full overflow-hidden rounded-[20px] border border-black/[0.06] bg-[#fafafa] lg:h-[510px]"
+    >
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -432,12 +482,20 @@ function FlowCanvasInner({
         />
       </ReactFlow>
 
+      <AnimeTokenOverlay
+        containerRef={containerRef}
+        juiceFrame={juiceFrame}
+        speed={playbackSpeed}
+        isPaused={isPlaybackPaused}
+        isActive={isPlaybackActive}
+      />
+
       <button
         type="button"
         onClick={() => fitView({ padding: 0.3, maxZoom: 0.92, duration: 220 })}
-        className="absolute right-3 top-3 z-10 inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[#e5e5e5] bg-white px-2.5 text-[12px] font-medium text-[#171717] shadow-xs hover:bg-[#f5f5f5]"
+        className="absolute right-3 top-3 z-20 inline-flex h-9 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white/95 px-3 text-[12px] font-medium text-[#171717] shadow-xs hover:bg-[#f5f5f5] sm:h-8"
       >
-        <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+        <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
         Fit view
       </button>
     </div>

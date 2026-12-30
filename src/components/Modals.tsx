@@ -371,20 +371,14 @@ export function DocsModal({
         {tab === 'architecture' && (
           <div className="space-y-3 text-[14px] leading-6 text-[#171717]">
             <p>
-              <strong className="font-semibold text-black">Runledger v2.0</strong> follows a modular monolith organized with ICM workspace conventions
-              (<span className="font-mono text-[12px]">AGENTS.md</span>,{' '}
-              <span className="font-mono text-[12px]">CONTEXT.md</span>,{' '}
-              <span className="font-mono text-[12px]">map/</span>,{' '}
-              <span className="font-mono text-[12px]">_shared/</span>,{' '}
-              <span className="font-mono text-[12px]">stages/</span>).
+              <strong className="font-semibold text-black">Runledger v3.0</strong> is a local-first modular monolith with a clean separation between landing page, workbench, and standalone Docusaurus documentation (<span className="font-mono text-[12px]">docs-site/</span>).
             </p>
             <ul className="list-disc space-y-1.5 pl-5 text-[13px] text-[#737373]">
-              <li><strong className="text-black">Model & Validation:</strong> <span className="font-mono">src/domain/</span> defines typed components, ports, templates, plain-English takeaways, and the bidirectional React Flow graph adapter (<span className="font-mono">flowAdapter.ts</span>).</li>
-              <li><strong className="text-black">Rules:</strong> <span className="font-mono">src/rules/</span> provides a visual dropdown builder synced with a bounded recursive-descent expression evaluator (zero arbitrary code execution).</li>
-              <li><strong className="text-black">Probability:</strong> <span className="font-mono">src/probability/rng.ts</span> isolates seeded mulberry32 Bernoulli sampling.</li>
-              <li><strong className="text-black">Engine & Playback:</strong> <span className="font-mono">src/engine/</span> runs a deterministic min-heap event queue and compiles ordered event logs into Motion animation frames (<span className="font-mono">playback.ts</span>) so visuals never alter outcomes.</li>
-              <li><strong className="text-black">Graph UI & Onboarding:</strong> <span className="font-mono">@xyflow/react</span> powers the desktop node canvas (paired with a mobile card-list view), and <span className="font-mono">src/onboarding/</span> drives the replayable spotlight tour.</li>
-              <li><strong className="text-black">Persistence & Boundary:</strong> <span className="font-mono">src/persistence/</span>, <span className="font-mono">src/pwa/</span>, and <span className="font-mono">src/integrations/</span> isolate local storage, offline PWA support, and JSON/CSV import/export.</li>
+              <li><strong className="text-black">Hybrid Local Storage:</strong> <span className="font-mono">src/persistence/repository.ts</span> uses IndexedDB (<span className="font-mono">runledger-db</span>) on web/PWA (auto-migrating legacy <span className="font-mono">localStorage</span>) and SQLite (<span className="font-mono">runledger.db</span>) on the local <span className="font-mono">.sh</span> daemon or Tauri v2 desktop app.</li>
+              <li><strong className="text-black">Anime.js v3 Playback:</strong> <span className="font-mono">src/engine/tokenJourneys.ts</span> + <span className="font-mono">AnimeTokenOverlay.tsx</span> animate pooled order spheres along React Flow SVG paths with elastic spawns, floating ticks, and violation shakes.</li>
+              <li><strong className="text-black">One-Click Updates:</strong> <span className="font-mono">src/updates/</span> unifies PWA Service Worker updates, local daemon <span className="font-mono">/api/update/*</span>, and signed GitHub Releases manifests (<span className="font-mono">latest.json</span> / <span className="font-mono">version.json</span>).</li>
+              <li><strong className="text-black">UX & Mobile Cards:</strong> Guided 4-step workflow bar, progressive disclosure for Advanced options, Undo deletion toasts, and stacked card views below <span className="font-mono">768px</span> for Order Log, Rule Breaks, and Compare.</li>
+              <li><strong className="text-black">Desktop Packaging:</strong> Complete <span className="font-mono">src-tauri/</span> Tauri v2 scaffold plus POSIX <span className="font-mono">scripts/install.sh</span> background runner with local <span className="font-mono">127.0.0.1</span> Control Panel (<span className="font-mono">/panel</span>).</li>
             </ul>
           </div>
         )}
@@ -392,7 +386,7 @@ export function DocsModal({
         {tab === 'prd' && (
           <div className="space-y-2 text-[13px] leading-5 text-[#737373]">
             <p className="text-[#171717]">
-              Runledger v2.0 implements MVP capabilities <span className="font-mono">CAP-001</span> through <span className="font-mono">CAP-010</span> and requirements <span className="font-mono">REQ-001</span> through <span className="font-mono">REQ-020</span>, plus v2.0 usability upgrades: spotlight onboarding tour, React Flow node editor, Motion-powered live simulation playback with speed/Skip controls, launch demand waves, visual rule builder, plain-English takeaways, and comparison charts.
+              Runledger v3.0 preserves all deterministic capabilities (<span className="font-mono">CAP-001</span>–<span className="font-mono">CAP-010</span>) and adds mobile card layouts, IndexedDB/SQLite hybrid persistence, one-click update &amp; restart, Anime.js v3 game-feel simulation animation, Soft Structuralism UI, guided 4-step UX heuristics, standalone Docusaurus v3 docs, and Tauri v2 + <span className="font-mono">.sh</span> daemon packaging.
             </p>
             <p>
               Explicitly excluded: user accounts, sign-up/sign-in, cloud sync, collaboration,
@@ -407,11 +401,10 @@ export function DocsModal({
               Runledger is an experimentation and decision-support tool. Simulated results reflect only your configured assumptions and do not guarantee real-world outcomes.
             </p>
             <ul className="list-disc space-y-1 pl-5">
-              <li>Product release is <span className="font-mono">v2.0</span>; the simulation engine reproducibility version remains <span className="font-mono">1.0.0</span> so saved seeds keep producing identical outcomes.</li>
-              <li>Changes to <span className="font-mono">ENGINE_VERSION</span>, draw order, or platform floating-point behavior may alter downstream stochastic draws.</li>
-              <li>Live node animations replay sampled frames from the completed immutable event log and never recalculate or alter reported metrics—clicking <strong>Skip to Results</strong> always reveals the exact same outcome.</li>
-              <li>Browser <span className="font-mono">localStorage</span> retains up to 10 recent run snapshots per scenario; export JSON files for long-term archives.</li>
-              <li>Event logs cap recorded UI rows at 1,500 per run while the engine tracks full aggregate counters up to your configured <span className="font-mono">maxEvents</span> limit.</li>
+              <li>Product release is <span className="font-mono">v3.0</span>; the simulation engine reproducibility version remains <span className="font-mono">1.0.0</span> so saved seeds keep producing identical outcomes.</li>
+              <li>Live Anime.js node animations replay sampled frames from the completed immutable event log and never alter reported metrics—clicking <strong>Skip to Results</strong> reveals the exact same outcome.</li>
+              <li>Native Tauri v2 desktop installers require compiling locally with Rust (<span className="font-mono">cargo tauri build</span>) or via the included GitHub Actions release workflow.</li>
+              <li>Event logs cap recorded UI rows at 1,500 per run while aggregate counters remain exact up to your configured safety limit.</li>
             </ul>
           </div>
         )}

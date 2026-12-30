@@ -1,0 +1,11 @@
+---
+title: Storage & Backups
+---
+
+Runledger stores everything privately on your device:
+
+- **Web & PWA**: Uses **IndexedDB** (`runledger-db`) for large project and run histories. Existing legacy `localStorage` projects migrate automatically on first v3.0 launch.
+- **Local `.sh` Background Runner**: Uses `~/.runledger/data/runledger.db` (SQLite via Node's built-in `node:sqlite` when available, with an atomic JSON fallback).
+- **Tauri v2 Desktop**: Uses `sqlite:runledger.db` via `@tauri-apps/plugin-sql` (`src-tauri/migrations/001_init.sql`).
+
+Use **Import / Export** anytime to save versioned `.runledger.json` backups or CSV event logs.

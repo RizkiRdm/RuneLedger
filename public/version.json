@@ -1,0 +1,5 @@
+{
+  "version": "3.0.0",
+  "publishedAt": "2026-12-30T00:00:00Z",
+  "notes": "Runledger v3.0: mobile card views, IndexedDB/SQLite hybrid storage, Anime.js v3 playback, Soft Structuralism redesign, guided 4-step UX, one-click updates, Tauri v2 scaffold, .sh runner, and Docusaurus v3 docs."
+}

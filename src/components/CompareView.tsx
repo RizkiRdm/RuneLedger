@@ -234,22 +234,16 @@ export function CompareView({
         );
       })()}
 
-      {/* Outcomes Comparison Table */}
-      <div className="overflow-x-auto rounded-[14px] border border-[#e5e5e5] bg-white">
-        <table className="w-full min-w-[640px] text-left text-[13px]">
-          <thead className="border-b border-[#e5e5e5] bg-[#fafafa] text-[12px] font-medium text-[#737373]">
-            <tr>
-              <th className="px-5 py-3">Simulated Outcome</th>
-              <th className="px-5 py-3 text-right">
-                {leftScenario?.name ?? 'Scenario A'}
-              </th>
-              <th className="px-5 py-3 text-right">
-                {rightScenario?.name ?? 'Scenario B'}
-              </th>
-              <th className="px-5 py-3 text-right">Delta (B − A)</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#e5e5e5]">
+      {/* Outcomes Comparison (Mobile Cards < 768px, Desktop Table >= 768px) */}
+      <div className="bezel-outer-sm">
+        <div className="bezel-inner-sm overflow-hidden">
+          <div className="border-b border-[#f0f0f0] px-5 py-3 md:hidden">
+            <h3 className="text-[14px] font-semibold text-black">Outcome Comparison</h3>
+            <p className="text-[12px] text-[#737373]">
+              A: {leftScenario?.name ?? 'Scenario A'} · B: {rightScenario?.name ?? 'Scenario B'}
+            </p>
+          </div>
+          <div className="divide-y divide-[#f0f0f0] md:hidden" data-testid="compare-outcomes-mobile-cards">
             {metricRows.map((row) => {
               const va = leftRun ? row.getVal(leftRun) : null;
               const vb = rightRun ? row.getVal(rightRun) : null;
@@ -257,55 +251,137 @@ export function CompareView({
               const delta = va !== null && vb !== null ? vb - va : null;
               const sign = delta !== null && delta > 0 ? '+' : '';
               return (
-                <tr key={row.label}>
-                  <td className="px-5 py-3 font-medium text-black">
-                    {row.label}{' '}
-                    <span className="font-normal text-[#737373]">({row.unit})</span>
-                  </td>
-                  <td className="px-5 py-3 text-right tabular-nums text-[#171717]">
-                    {va !== null ? fmt(va) : <span className="text-[#737373]">Not run</span>}
-                  </td>
-                  <td className="px-5 py-3 text-right tabular-nums text-[#171717]">
-                    {vb !== null ? fmt(vb) : <span className="text-[#737373]">Not run</span>}
-                  </td>
-                  <td className="px-5 py-3 text-right font-medium tabular-nums text-[#171717]">
-                    {delta !== null ? (
-                      `${sign}${fmt(delta)}`
-                    ) : (
-                      <span className="font-normal text-[#737373]">—</span>
-                    )}
-                  </td>
-                </tr>
+                <div key={row.label} className="p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-semibold text-black">
+                      {row.label}{' '}
+                      <span className="font-normal text-[#737373]">({row.unit})</span>
+                    </span>
+                    <span className="shrink-0 rounded-full bg-[#f5f5f5] px-2.5 py-0.5 font-mono text-[12px] font-semibold tabular-nums text-black">
+                      {delta !== null ? `${sign}${fmt(delta)}` : '—'}
+                    </span>
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 gap-2 text-[12px]">
+                    <div className="rounded-[10px] bg-[#fafafa] px-3 py-2">
+                      <div className="text-[#737373]">Scenario A</div>
+                      <div className="mt-0.5 font-mono font-medium tabular-nums text-[#171717]">
+                        {va !== null ? fmt(va) : 'Not run'}
+                      </div>
+                    </div>
+                    <div className="rounded-[10px] bg-[#fafafa] px-3 py-2">
+                      <div className="text-[#737373]">Scenario B</div>
+                      <div className="mt-0.5 font-mono font-medium tabular-nums text-[#171717]">
+                        {vb !== null ? fmt(vb) : 'Not run'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
               );
             })}
-          </tbody>
-        </table>
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full min-w-[640px] text-left text-[13px]">
+              <thead className="border-b border-[#e5e5e5] bg-[#fafafa] text-[12px] font-medium text-[#737373]">
+                <tr>
+                  <th className="px-5 py-3">Simulated Outcome</th>
+                  <th className="px-5 py-3 text-right">
+                    {leftScenario?.name ?? 'Scenario A'}
+                  </th>
+                  <th className="px-5 py-3 text-right">
+                    {rightScenario?.name ?? 'Scenario B'}
+                  </th>
+                  <th className="px-5 py-3 text-right">Delta (B − A)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#e5e5e5]">
+                {metricRows.map((row) => {
+                  const va = leftRun ? row.getVal(leftRun) : null;
+                  const vb = rightRun ? row.getVal(rightRun) : null;
+                  const fmt = row.format ?? ((v: number) => v.toLocaleString());
+                  const delta = va !== null && vb !== null ? vb - va : null;
+                  const sign = delta !== null && delta > 0 ? '+' : '';
+                  return (
+                    <tr key={row.label}>
+                      <td className="px-5 py-3 font-medium text-black">
+                        {row.label}{' '}
+                        <span className="font-normal text-[#737373]">({row.unit})</span>
+                      </td>
+                      <td className="px-5 py-3 text-right tabular-nums text-[#171717]">
+                        {va !== null ? fmt(va) : <span className="text-[#737373]">Not run</span>}
+                      </td>
+                      <td className="px-5 py-3 text-right tabular-nums text-[#171717]">
+                        {vb !== null ? fmt(vb) : <span className="text-[#737373]">Not run</span>}
+                      </td>
+                      <td className="px-5 py-3 text-right font-medium tabular-nums text-[#171717]">
+                        {delta !== null ? (
+                          `${sign}${fmt(delta)}`
+                        ) : (
+                          <span className="font-normal text-[#737373]">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
 
-      {/* Assumptions Comparison */}
-      <div className="overflow-x-auto rounded-[14px] border border-[#e5e5e5] bg-white">
-        <table className="w-full min-w-[640px] text-left text-[13px]">
-          <thead className="border-b border-[#e5e5e5] bg-[#fafafa] text-[12px] font-medium text-[#737373]">
-            <tr>
-              <th className="px-5 py-3">Configured Assumption</th>
-              <th className="px-5 py-3 text-right">Scenario A</th>
-              <th className="px-5 py-3 text-right">Scenario B</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#e5e5e5]">
+      {/* Assumptions Comparison (Mobile Cards < 768px, Desktop Table >= 768px) */}
+      <div className="bezel-outer-sm">
+        <div className="bezel-inner-sm overflow-hidden">
+          <div className="border-b border-[#f0f0f0] px-5 py-3 md:hidden">
+            <h3 className="text-[14px] font-semibold text-black">Assumption Differences</h3>
+          </div>
+          <div className="divide-y divide-[#f0f0f0] md:hidden" data-testid="compare-assumptions-mobile-cards">
             {assumptionRows.map((row) => (
-              <tr key={row.label}>
-                <td className="px-5 py-2.5 text-[#171717]">{row.label}</td>
-                <td className="px-5 py-2.5 text-right font-mono text-[12px] tabular-nums text-[#171717]">
-                  {leftRun ? row.getVal(leftRun) : 'Not run'}
-                </td>
-                <td className="px-5 py-2.5 text-right font-mono text-[12px] tabular-nums text-[#171717]">
-                  {rightRun ? row.getVal(rightRun) : 'Not run'}
-                </td>
-              </tr>
+              <div key={row.label} className="p-4">
+                <div className="text-[13px] font-semibold text-black">{row.label}</div>
+                <div className="mt-2 grid grid-cols-2 gap-2 text-[12px]">
+                  <div className="rounded-[10px] bg-[#fafafa] px-3 py-2">
+                    <div className="text-[#737373]">Scenario A</div>
+                    <div className="mt-0.5 font-mono tabular-nums text-[#171717]">
+                      {leftRun ? row.getVal(leftRun) : 'Not run'}
+                    </div>
+                  </div>
+                  <div className="rounded-[10px] bg-[#fafafa] px-3 py-2">
+                    <div className="text-[#737373]">Scenario B</div>
+                    <div className="mt-0.5 font-mono tabular-nums text-[#171717]">
+                      {rightRun ? row.getVal(rightRun) : 'Not run'}
+                    </div>
+                  </div>
+                </div>
+              </div>
             ))}
-          </tbody>
-        </table>
+          </div>
+
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full min-w-[640px] text-left text-[13px]">
+              <thead className="border-b border-[#e5e5e5] bg-[#fafafa] text-[12px] font-medium text-[#737373]">
+                <tr>
+                  <th className="px-5 py-3">Configured Assumption</th>
+                  <th className="px-5 py-3 text-right">Scenario A</th>
+                  <th className="px-5 py-3 text-right">Scenario B</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#e5e5e5]">
+                {assumptionRows.map((row) => (
+                  <tr key={row.label}>
+                    <td className="px-5 py-2.5 text-[#171717]">{row.label}</td>
+                    <td className="px-5 py-2.5 text-right font-mono text-[12px] tabular-nums text-[#171717]">
+                      {leftRun ? row.getVal(leftRun) : 'Not run'}
+                    </td>
+                    <td className="px-5 py-2.5 text-right font-mono text-[12px] tabular-nums text-[#171717]">
+                      {rightRun ? row.getVal(rightRun) : 'Not run'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </div>
   );

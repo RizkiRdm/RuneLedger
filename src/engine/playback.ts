@@ -6,7 +6,7 @@
 
 import type { BusinessModel, EventOutcome, SimulationResult } from '../domain/types';
 
-export type PlaybackSpeed = 1 | 2 | 4;
+export type PlaybackSpeed = 0.5 | 1 | 2 | 4;
 
 export interface PlaybackCounters {
   processed: number;

@@ -1,7 +1,7 @@
 /**
- * Runledger v2.0 — Polished monochrome SaaS landing page.
- * Strictly local-first: zero sign-up, zero sign-in, zero fake pricing or testimonials.
- * Every simulation metric and chart is computed live by the real discrete-event engine.
+ * Runledger v3.0 — Standalone Soft Structuralism SaaS landing page.
+ * Pure product front door separated from the workbench: no accounts, no sign-up,
+ * no fake pricing or testimonials. Compact preview uses live deterministic engine math.
  */
 
 import { useMemo, useState } from 'react';
@@ -10,16 +10,30 @@ import {
   AlertTriangle,
   ArrowRight,
   BarChart3,
+  Check,
   CheckCircle2,
   ChevronDown,
+  Copy,
+  Database,
+  Download,
   GitBranch,
   Play,
+  RefreshCw,
   SlidersHorizontal,
+  Smartphone,
+  Terminal,
 } from 'lucide-react';
 import { createProjectFromTemplate, type TemplateMetadata } from '../domain/templates';
 import { runSimulation } from '../engine/simulator';
-import { formatMoney, formatPercent } from '../utils/format';
-import { HourlyOrdersBarChart, InventoryAreaChart } from './Charts';
+import { APP_VERSION } from '../updates/version';
+import { formatMoney } from '../utils/format';
+import { HourlyOrdersBarChart } from './Charts';
+import {
+  DoubleBezelCard,
+  EyebrowBadge,
+  IslandButton,
+  RevealOnScroll,
+} from './primitives';
 
 interface LandingPageProps {
   onOpenWorkspace: (templateId?: TemplateMetadata['id']) => void;
@@ -29,92 +43,71 @@ interface LandingPageProps {
   installBanner?: React.ReactNode;
 }
 
-type PreviewTemplateId = 'online_store' | 'oversell_violation' | 'high_capacity';
-
-const PREVIEW_OPTIONS: Array<{
-  id: PreviewTemplateId;
-  label: string;
-  caption: string;
-}> = [
-  {
-    id: 'online_store',
-    label: 'Online Store',
-    caption: '20 units · 100 orders · 10/hr capacity · 5% payment fail',
-  },
-  {
-    id: 'oversell_violation',
-    label: 'Violation Test',
-    caption: 'Oversell guard disabled to catch negative inventory invariants',
-  },
-  {
-    id: 'high_capacity',
-    label: 'High Capacity',
-    caption: '120 units · 100 orders · 25/hr capacity · 3% payment fail',
-  },
+const NAV_LINKS = [
+  { href: '#features', label: 'Features' },
+  { href: '#workflow', label: 'How it works' },
+  { href: '#install', label: 'Install' },
+  { href: '#faq', label: 'FAQ' },
 ];
 
 const WORKFLOW_STEPS = [
   {
-    num: '01.',
-    title: 'Map your flow',
+    num: '01',
+    title: 'Build your flow',
     description:
-      'Connect demand, inventory, processing speed, payments, and costs on an interactive node graph with snap alignment.',
+      'Connect demand, stock, processing speed, payments, and costs on a snap-aligned visual diagram or mobile card list.',
   },
   {
-    num: '02.',
-    title: 'Tune what-ifs',
+    num: '02',
+    title: 'Set your test',
     description:
-      'Duplicate a baseline to test extra stock, launch demand waves, or payment failure risk with a reproducible seed.',
+      'Duplicate a baseline to test launch waves, extra stock, or payment failure risk. Advanced options stay tucked away until needed.',
   },
   {
-    num: '03.',
-    title: 'Watch it run',
+    num: '03',
+    title: 'Watch orders move',
     description:
-      'See order pulses travel through every step from start to finish at 1x, 2x, or 4x speed—or skip straight to results.',
+      'See pooled order tokens ride every connector with Anime.js physics at 0.5x–4x speed—pause anytime or skip straight to results.',
   },
   {
-    num: '04.',
-    title: 'Decide with clarity',
+    num: '04',
+    title: 'Compare & decide',
     description:
-      'Read plain-English takeaways, inspect rule violations immediately, and compare scenarios with visual bar charts.',
+      'Read plain-English takeaways, jump directly to any rule break, and compare scenarios with mobile-friendly cards and charts.',
   },
 ];
 
 const FAQ_ITEMS = [
   {
-    question: 'Do I need an account or credit card to use Runledger?',
+    question: 'Do I need an account or subscription?',
     answer:
-      'No. There is no sign-up, login, subscription, or cloud account. Open the workspace and start modeling immediately in your browser.',
+      'No. Runledger has zero sign-up, login, cloud accounts, or hidden fees. Launch the workspace and test scenarios privately on your device.',
   },
   {
-    question: 'Where is my business data saved?',
+    question: 'Where is my data stored?',
     answer:
-      'All models, scenarios, and run snapshots stay exclusively in your browser local storage on your device. You can export or import JSON backups anytime.',
+      'On web and installed PWA, Runledger saves projects and large histories locally in IndexedDB (automatically migrating older browser storage). On desktop or the local runner daemon, it persists to a local SQLite database file.',
   },
   {
-    question: 'Does Runledger work offline or as an installed app?',
+    question: 'How do updates work after I install Runledger?',
     answer:
-      'Yes. After your first visit, you can install Runledger on desktop or mobile and keep building and simulating without an internet connection.',
+      'When a new release ships, Runledger checks GitHub Releases (or the PWA service worker) and shows a calm update banner. Click Update & Restart to swap in the new version without touching your saved data.',
   },
   {
-    question: 'Why does the same seed always give the same numbers?',
+    question: 'How is this landing page separated from the docs and app?',
     answer:
-      'The discrete-event engine uses a seeded random generator. Running the same model, scenario, seed, and engine version reproduces the exact same event order and outcomes every time.',
+      'This landing page introduces Runledger cleanly on its own. Full step-by-step guides live in the standalone Docusaurus documentation site under docs-site/, and the workbench launches inside the app view.',
   },
   {
-    question: 'Does Runledger use AI or predict guaranteed real-world profit?',
+    question: 'Does Runledger guarantee real-world profit or use AI?',
     answer:
-      'No. Runledger uses deterministic rules and transparent math only. It is a decision-support tool for testing assumptions before spending real money—not a guaranteed forecast.',
+      'No. It runs transparent, deterministic rules with seeded randomness so every test is repeatable. Treat outputs as decision support for checking assumptions before spending money.',
   },
 ];
 
-const MINI_PIPELINE = [
-  'Demand',
-  'Inventory',
-  'Processor',
-  'Payment',
-  'Ledger',
-];
+const INSTALL_CMD = 'bash scripts/install.sh && runledger start';
+
+const MINI_PIPELINE = ['Demand', 'Stock', 'Speed', 'Payment', 'Ledger'];
 
 export function LandingPage({
   onOpenWorkspace,
@@ -124,11 +117,11 @@ export function LandingPage({
   installBanner,
 }: LandingPageProps) {
   const prefersReduced = useReducedMotion();
-  const [previewId, setPreviewId] = useState<PreviewTemplateId>('online_store');
   const [heroStock, setHeroStock] = useState<number>(20);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState(false);
 
-  // Live simulation data directly from the deterministic engine
   const heroRun = useMemo(() => {
     const project = createProjectFromTemplate('online_store', 'landing-hero');
     const scenario = {
@@ -164,120 +157,199 @@ export function LandingPage({
     return runSimulation(project.model, project.model.scenarios[0]);
   }, []);
 
-  const previewData = useMemo(() => {
-    const project = createProjectFromTemplate(previewId, `landing-preview-${previewId}`);
-    return { project, result: runSimulation(project.model, project.model.scenarios[0]) };
-  }, [previewId]);
-
   const firstViolation = violationRun.violations[0];
-  const activePreviewMeta = PREVIEW_OPTIONS.find((p) => p.id === previewId)!;
   const marginGain = compareHigherStock.metrics.netMargin - compareBaseline.metrics.netMargin;
   const fulfilledGain =
     compareHigherStock.metrics.fulfilledOrders - compareBaseline.metrics.fulfilledOrders;
 
+  const handleCopyCommand = () => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(INSTALL_CMD).then(() => {
+        setCopiedCmd(true);
+        window.setTimeout(() => setCopiedCmd(false), 2000);
+      });
+    }
+  };
+
   return (
-    <div id="overview" className="min-h-screen bg-white text-black">
-      {/* Strict 3-zone sticky top bar */}
-      <header className="sticky top-0 z-30 h-16 border-b border-[#e5e5e5] bg-white">
-        <div className="mx-auto flex h-full max-w-[1320px] items-center justify-between gap-8 px-6">
+    <div id="overview" className="min-h-[100dvh] bg-white text-black">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
+      {/* Floating Glass Island Navbar */}
+      <header className="fixed left-1/2 top-4 z-40 w-[calc(100%-24px)] max-w-[980px] -translate-x-1/2">
+        <div className="island-shadow flex h-14 items-center justify-between gap-4 rounded-full bg-white/80 px-3 pl-5 backdrop-blur-2xl ring-1 ring-black/[0.06]">
           <a
             href="#overview"
-            className="shrink-0 whitespace-nowrap text-[16px] font-semibold tracking-tight text-black"
+            className="shrink-0 whitespace-nowrap text-[15px] font-semibold tracking-tight text-black"
           >
             Runledger
           </a>
 
           <nav
             aria-label="Primary navigation"
-            className="hidden items-center gap-6 text-[14px] font-medium text-[#525252] md:flex"
+            className="hidden items-center gap-6 text-[13px] font-medium text-[#525252] md:flex"
           >
-            <a href="#features" className="whitespace-nowrap shrink-0 hover:text-black transition-colors">
-              Features
-            </a>
-            <a href="#workflow" className="whitespace-nowrap shrink-0 hover:text-black transition-colors">
-              How it works
-            </a>
-            <a href="#examples" className="whitespace-nowrap shrink-0 hover:text-black transition-colors">
-              Examples
-            </a>
-            <a href="#faq" className="whitespace-nowrap shrink-0 hover:text-black transition-colors">
-              FAQ
-            </a>
+            {NAV_LINKS.map((link) => (
+              <a
+                key={link.href}
+                href={link.href}
+                className="shrink-0 whitespace-nowrap transition-colors duration-200 hover:text-black"
+              >
+                {link.label}
+              </a>
+            ))}
             <button
               type="button"
               onClick={() => onOpenDocs('architecture')}
-              className="whitespace-nowrap shrink-0 hover:text-black transition-colors"
+              className="shrink-0 whitespace-nowrap transition-colors duration-200 hover:text-black"
             >
               Docs
             </button>
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
-            {installButton}
+            <div className="hidden sm:block">{installButton}</div>
             <button
               type="button"
               onClick={() => onOpenWorkspace()}
-              className="inline-flex h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-[26px] bg-black px-4 text-[13px] font-medium text-[#fafafa] transition-opacity hover:opacity-80 sm:h-9"
+              className="inline-flex h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-black px-4 text-[13px] font-medium text-[#fafafa] transition-transform duration-300 ease-swift hover:opacity-90 active:scale-[0.98]"
             >
-              {savedProjectCount > 0 ? 'Open Workspace' : 'Start Modeling'}
+              {savedProjectCount > 0 ? 'Launch App' : 'Open App'}
+            </button>
+
+            {/* Morphing Hamburger Button (Mobile) */}
+            <button
+              type="button"
+              aria-label={drawerOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen((prev) => !prev)}
+              className="relative flex h-10 w-10 items-center justify-center rounded-full bg-[#f5f5f5] text-black md:hidden"
+            >
+              <span
+                className={`absolute h-[1.5px] w-4 rounded-full bg-black transition-transform duration-300 ease-swift ${
+                  drawerOpen ? 'translate-y-0 rotate-45' : '-translate-y-1.5'
+                }`}
+              />
+              <span
+                className={`absolute h-[1.5px] w-4 rounded-full bg-black transition-transform duration-300 ease-swift ${
+                  drawerOpen ? 'translate-y-0 -rotate-45' : 'translate-y-1.5'
+                }`}
+              />
             </button>
           </div>
         </div>
       </header>
 
-      {installBanner}
-
-      <main>
-        {/* Hero Section */}
-        <section className="mx-auto max-w-[1200px] px-6 pb-16 pt-16 sm:pt-24">
-          <div className="mx-auto max-w-[780px] text-center">
-            <div className="text-[13px] text-[#737373]">
-              Local-first · No account required · Deterministic engine
+      {/* Frosted Full-Screen Mobile Overlay Drawer */}
+      <AnimatePresence>
+        {drawerOpen && (
+          <motion.div
+            initial={prefersReduced ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={prefersReduced ? undefined : { opacity: 0 }}
+            transition={{ duration: 0.24, ease: [0.32, 0.72, 0, 1] }}
+            className="fixed inset-0 z-30 flex flex-col justify-center bg-white/95 px-8 backdrop-blur-2xl md:hidden"
+          >
+            <nav aria-label="Mobile navigation" className="space-y-6">
+              {NAV_LINKS.map((link, idx) => (
+                <motion.a
+                  key={link.href}
+                  href={link.href}
+                  onClick={() => setDrawerOpen(false)}
+                  initial={prefersReduced ? false : { opacity: 0, y: 18 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{
+                    duration: 0.34,
+                    delay: idx * 0.05,
+                    ease: [0.32, 0.72, 0, 1],
+                  }}
+                  className="block text-[32px] font-semibold tracking-[-0.03em] text-black"
+                >
+                  {link.label}
+                </motion.a>
+              ))}
+              <motion.button
+                type="button"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  onOpenDocs('architecture');
+                }}
+                initial={prefersReduced ? false : { opacity: 0, y: 18 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.34, delay: 0.22, ease: [0.32, 0.72, 0, 1] }}
+                className="block text-[32px] font-semibold tracking-[-0.03em] text-[#525252]"
+              >
+                Docs
+              </motion.button>
+            </nav>
+            <div className="mt-10 flex flex-wrap gap-3">
+              {installButton}
+              <IslandButton
+                type="button"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  onOpenWorkspace('online_store');
+                }}
+              >
+                Launch Runledger
+              </IslandButton>
             </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {installBanner && <div className="pt-20">{installBanner}</div>}
+
+      <main id="main-content">
+        {/* Hero Section */}
+        <section className="mx-auto max-w-[1200px] px-6 pb-24 pt-32 sm:pb-28 sm:pt-40">
+          <div className="mx-auto max-w-[800px] text-center">
+            <EyebrowBadge>Runledger v{APP_VERSION} · Local-First Simulation</EyebrowBadge>
 
             <h1
-              className="mt-4 text-[38px] font-semibold leading-[1.08] tracking-[-0.045em] text-black sm:text-[56px]"
+              className="mt-6 text-[40px] font-semibold leading-[1.06] tracking-[-0.045em] text-black sm:text-[60px]"
               style={{ textWrap: 'balance' }}
             >
-              Stress-test your business before you spend a dollar
+              Stress-test your operations before spending a dollar
             </h1>
 
             <p
-              className="mx-auto mt-5 max-w-[620px] text-[17px] leading-[28px] text-[#525252] sm:text-[18px]"
+              className="mx-auto mt-6 max-w-[600px] text-[17px] leading-[28px] text-[#525252] sm:text-[18px]"
               style={{ textWrap: 'balance' }}
             >
-              Build visual operations models, watch simulated orders flow step by step,
-              catch costly rule violations early, and compare what-if plans right in your browser.
+              Model real workflows visually, watch simulated orders travel through every step,
+              catch rule breaks early, and keep every file privately on your own device.
             </p>
 
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-              <button
+            <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
+              <IslandButton
                 type="button"
                 onClick={() => onOpenWorkspace('online_store')}
-                className="inline-flex h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-[26px] bg-black px-5 text-[14px] font-medium text-[#fafafa] transition-opacity hover:opacity-85"
+                className="min-h-[48px]"
               >
-                Open Workspace
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </button>
+                Launch Workspace
+              </IslandButton>
               <a
-                href="#examples"
-                className="inline-flex h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-[26px] border border-[#e5e5e5] bg-white px-5 text-[14px] font-medium text-[#171717] transition-colors hover:bg-[#f5f5f5]"
+                href="#install"
+                className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-white px-6 text-[14px] font-medium text-[#171717] ring-1 ring-black/10 transition-colors hover:bg-[#f5f5f5]"
               >
-                Explore live demo
+                Install options
               </a>
             </div>
           </div>
 
-          {/* Live Interactive Hero Workbench Preview */}
-          <div className="dot-backdrop mt-14 rounded-[18px] border border-[#e5e5e5] bg-[#fafafa] p-4 sm:p-6">
-            <div className="rounded-[14px] border border-[#e5e5e5] bg-white p-5 sm:p-6">
-              <div className="flex flex-col gap-4 border-b border-[#e5e5e5] pb-5 lg:flex-row lg:items-center lg:justify-between">
+          {/* Compact Live Engine Preview in Soft Structuralism Double-Bezel Frame */}
+          <RevealOnScroll className="mt-16" delayMs={80}>
+            <DoubleBezelCard innerClassName="p-6 sm:p-8">
+              <div className="flex flex-col gap-5 border-b border-[#f0f0f0] pb-6 lg:flex-row lg:items-center lg:justify-between">
                 <div>
-                  <div className="text-[12px] text-[#737373]">
-                    Live engine preview · 100 orders · 10/hr capacity · 5% payment fail · seed 42
+                  <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-[#737373]">
+                    Live Deterministic Preview · Seed 42
                   </div>
-                  <h2 className="mt-1 text-[18px] font-semibold tracking-tight text-black">
-                    Try adjusting starting stock
+                  <h2 className="mt-1.5 text-[20px] font-semibold tracking-tight text-black">
+                    Slide starting stock to preview outcomes
                   </h2>
                 </div>
 
@@ -286,7 +358,7 @@ export function LandingPage({
                     <label htmlFor="hero-stock-slider" className="font-medium text-black">
                       Starting stock
                     </label>
-                    <span className="font-mono font-medium tabular-nums text-black">
+                    <span className="font-mono font-semibold tabular-nums text-black">
                       {heroStock} units
                     </span>
                   </div>
@@ -303,33 +375,19 @@ export function LandingPage({
                 </div>
               </div>
 
-              {/* Animated mini node pipeline preview */}
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2 rounded-[10px] bg-[#fafafa] px-4 py-3 sm:flex-nowrap sm:justify-between sm:gap-0">
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-2 rounded-[14px] bg-[#fafafa] px-4 py-3.5 sm:flex-nowrap sm:justify-between sm:gap-0">
                 {MINI_PIPELINE.map((label, idx) => (
                   <div
                     key={label}
                     className={`flex items-center ${idx < MINI_PIPELINE.length - 1 ? 'sm:flex-1' : 'shrink-0'}`}
                   >
-                    <motion.div
-                      animate={
-                        prefersReduced
-                          ? undefined
-                          : { opacity: [0.72, 1, 0.72] }
-                      }
-                      transition={{
-                        duration: 2.8,
-                        repeat: Infinity,
-                        delay: idx * 0.42,
-                        ease: 'easeInOut',
-                      }}
-                      className="shrink-0 rounded-[8px] border border-[#e5e5e5] bg-white px-3 py-1.5 text-[12px] font-medium text-black"
-                    >
+                    <div className="shrink-0 rounded-full bg-white px-3.5 py-1.5 text-[12px] font-medium text-black ring-1 ring-black/[0.06]">
                       {label}
-                    </motion.div>
+                    </div>
                     {idx < MINI_PIPELINE.length - 1 && (
                       <div className="flex flex-1 items-center justify-center px-2" aria-hidden="true">
                         <span className="hidden h-px flex-1 bg-[#e5e5e5] sm:block" />
-                        <ArrowRight className="mx-1 h-3.5 w-3.5 shrink-0 text-[#a3a3a3]" />
+                        <ArrowRight className="mx-1 h-3.5 w-3.5 shrink-0 text-[#a3a3a3]" strokeWidth={1.5} />
                         <span className="hidden h-px flex-1 bg-[#e5e5e5] sm:block" />
                       </div>
                     )}
@@ -337,387 +395,370 @@ export function LandingPage({
                 ))}
               </div>
 
-              {/* Real engine outcome metrics */}
-              <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
-                <div className="rounded-[10px] bg-[#fafafa] p-4">
-                  <div className="text-[12px] text-[#737373]">Fulfilled orders</div>
+              <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
+                <div className="rounded-[14px] bg-[#fafafa] p-4">
+                  <div className="text-[12px] text-[#737373]">Completed</div>
                   <div className="mt-1 text-[28px] font-semibold tracking-tight tabular-nums text-black">
                     {heroRun.metrics.fulfilledOrders}
                   </div>
                 </div>
-                <div className="rounded-[10px] bg-[#fafafa] p-4">
-                  <div className="text-[12px] text-[#737373]">Missed (out of stock)</div>
+                <div className="rounded-[14px] bg-[#fafafa] p-4">
+                  <div className="text-[12px] text-[#737373]">Out of stock</div>
                   <div className="mt-1 text-[28px] font-semibold tracking-tight tabular-nums text-black">
                     {heroRun.metrics.rejectedOrders}
                   </div>
                 </div>
-                <div className="rounded-[10px] bg-[#fafafa] p-4">
-                  <div className="text-[12px] text-[#737373]">Payment failures</div>
+                <div className="rounded-[14px] bg-[#fafafa] p-4">
+                  <div className="text-[12px] text-[#737373]">Payment failed</div>
                   <div className="mt-1 text-[28px] font-semibold tracking-tight tabular-nums text-black">
                     {heroRun.metrics.failedPayments}
                   </div>
                 </div>
-                <div className="rounded-[10px] bg-[#fafafa] p-4">
-                  <div className="text-[12px] text-[#737373]">Net margin</div>
+                <div className="rounded-[14px] bg-[#fafafa] p-4">
+                  <div className="text-[12px] text-[#737373]">Profit</div>
                   <div className="mt-1 text-[28px] font-semibold tracking-tight tabular-nums text-black">
                     {formatMoney(heroRun.metrics.netMargin)}
                   </div>
                 </div>
               </div>
+            </DoubleBezelCard>
+          </RevealOnScroll>
+        </section>
+
+        {/* Soft Structuralism Bento Capabilities */}
+        <section id="features" className="border-t border-black/[0.06] bg-[#fafafa] py-24 sm:py-28">
+          <div className="mx-auto max-w-[1200px] px-6">
+            <RevealOnScroll>
+              <div className="max-w-[640px]">
+                <EyebrowBadge>Capabilities</EyebrowBadge>
+                <h2
+                  className="mt-4 text-[30px] font-semibold tracking-[-0.03em] text-black sm:text-[40px]"
+                  style={{ textWrap: 'balance' }}
+                >
+                  Built for calm clarity across desktop and mobile
+                </h2>
+              </div>
+            </RevealOnScroll>
+
+            <div className="mt-12 grid grid-cols-1 gap-5 md:grid-cols-12">
+              <RevealOnScroll className="md:col-span-7">
+                <DoubleBezelCard className="h-full" innerClassName="flex flex-col justify-between p-6 sm:p-7">
+                  <div>
+                    <div className="flex items-center gap-2 text-[13px] font-medium text-[#737373]">
+                      <GitBranch className="h-4 w-4 text-black" strokeWidth={1.5} aria-hidden="true" />
+                      Guided 4-step workflow
+                    </div>
+                    <h3 className="mt-2.5 text-[21px] font-semibold tracking-tight text-black">
+                      Build, Test, Results, and Compare—with one next step
+                    </h3>
+                    <p className="mt-2 max-w-[520px] text-[14px] leading-6 text-[#525252]">
+                      Progressive disclosure hides technical fields like random seeds and event limits until you open Advanced options, while Undo toasts keep edits effortless.
+                    </p>
+                  </div>
+                  <div className="mt-6 flex flex-wrap gap-2">
+                    {['1. Build', '2. Test', '3. Results', '4. Compare'].map((step, idx) => (
+                      <span
+                        key={step}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium ${
+                          idx === 0
+                            ? 'bg-black text-white'
+                            : 'bg-[#fafafa] text-[#525252] ring-1 ring-black/[0.06]'
+                        }`}
+                      >
+                        {step}
+                      </span>
+                    ))}
+                  </div>
+                </DoubleBezelCard>
+              </RevealOnScroll>
+
+              <RevealOnScroll className="md:col-span-5" delayMs={60}>
+                <DoubleBezelCard className="h-full" innerClassName="flex flex-col justify-between p-6 sm:p-7">
+                  <div>
+                    <div className="flex items-center gap-2 text-[13px] font-medium text-[#737373]">
+                      <Play className="h-4 w-4 text-black" strokeWidth={1.5} aria-hidden="true" />
+                      Anime.js v3 playback
+                    </div>
+                    <h3 className="mt-2.5 text-[21px] font-semibold tracking-tight text-black">
+                      Watch orders ride every curve
+                    </h3>
+                    <p className="mt-2 text-[14px] leading-6 text-[#525252]">
+                      Pooled order spheres follow live React Flow connectors with elastic spawns, floating margin ticks, amber payment recoils, and crimson violation shakes.
+                    </p>
+                  </div>
+                  <div className="mt-6 flex items-center justify-between rounded-[12px] bg-[#fafafa] px-4 py-3 font-mono text-[12px] text-[#525252]">
+                    <span>0.5x · 1x · 2x · 4x</span>
+                    <span className="font-semibold text-black">Pause / Skip</span>
+                  </div>
+                </DoubleBezelCard>
+              </RevealOnScroll>
+
+              <RevealOnScroll className="md:col-span-5">
+                <DoubleBezelCard className="h-full" innerClassName="flex flex-col justify-between p-6 sm:p-7">
+                  <div>
+                    <div className="flex items-center gap-2 text-[13px] font-medium text-[#737373]">
+                      <Smartphone className="h-4 w-4 text-black" strokeWidth={1.5} aria-hidden="true" />
+                      Mobile card views
+                    </div>
+                    <h3 className="mt-2.5 text-[21px] font-semibold tracking-tight text-black">
+                      Zero awkward sideways scrolling
+                    </h3>
+                    <p className="mt-2 text-[14px] leading-6 text-[#525252]">
+                      Order Log, Rule Breaks, and Scenario Compare tables automatically switch to crisp tappable cards on phones with 44px touch targets.
+                    </p>
+                  </div>
+                  <div className="mt-6 rounded-[12px] bg-[#fafafa] p-3.5 text-[12px] text-[#171717]">
+                    <div className="flex items-center justify-between font-mono text-[11px] text-[#737373]">
+                      <span>#14 · ev-14</span>
+                      <span>h02.4</span>
+                    </div>
+                    <div className="mt-1 font-medium text-black">Order fulfilled · Stock left: 6</div>
+                  </div>
+                </DoubleBezelCard>
+              </RevealOnScroll>
+
+              <RevealOnScroll className="md:col-span-7" delayMs={60}>
+                <DoubleBezelCard className="h-full" innerClassName="flex flex-col justify-between p-6 sm:p-7">
+                  <div>
+                    <div className="flex items-center gap-2 text-[13px] font-medium text-[#737373]">
+                      <BarChart3 className="h-4 w-4 text-black" strokeWidth={1.5} aria-hidden="true" />
+                      Launch demand waves
+                    </div>
+                    <h3 className="mt-2.5 text-[21px] font-semibold tracking-tight text-black">
+                      Spot flash-sale bottlenecks early
+                    </h3>
+                    <p className="mt-2 max-w-[520px] text-[14px] leading-6 text-[#525252]">
+                      Switch from steady pace to a 60% peak launch wave and inspect hourly order pressure before running a real promotion.
+                    </p>
+                  </div>
+                  <div className="mt-4">
+                    <HourlyOrdersBarChart buckets={launchWaveRun.hourlyBuckets} height={136} />
+                  </div>
+                </DoubleBezelCard>
+              </RevealOnScroll>
+
+              <RevealOnScroll className="md:col-span-4">
+                <DoubleBezelCard className="h-full" innerClassName="p-6">
+                  <Database className="h-4 w-4 text-black" strokeWidth={1.5} aria-hidden="true" />
+                  <h3 className="mt-3 text-[17px] font-semibold text-black">
+                    IndexedDB + SQLite storage
+                  </h3>
+                  <p className="mt-1.5 text-[14px] leading-6 text-[#525252]">
+                    High-capacity browser IndexedDB on web/PWA and local SQLite files on desktop or daemon.
+                  </p>
+                </DoubleBezelCard>
+              </RevealOnScroll>
+
+              <RevealOnScroll className="md:col-span-4" delayMs={40}>
+                <DoubleBezelCard className="h-full" innerClassName="p-6">
+                  <SlidersHorizontal className="h-4 w-4 text-black" strokeWidth={1.5} aria-hidden="true" />
+                  <h3 className="mt-3 text-[17px] font-semibold text-black">
+                    No-code dropdown rules
+                  </h3>
+                  <p className="mt-1.5 text-[14px] leading-6 text-[#525252]">
+                    Write stock and capacity rules with plain dropdowns, or switch into safe Expression mode.
+                  </p>
+                </DoubleBezelCard>
+              </RevealOnScroll>
+
+              <RevealOnScroll className="md:col-span-4" delayMs={80}>
+                <DoubleBezelCard className="h-full" innerClassName="p-6">
+                  <RefreshCw className="h-4 w-4 text-black" strokeWidth={1.5} aria-hidden="true" />
+                  <h3 className="mt-3 text-[17px] font-semibold text-black">
+                    One-click Update & Restart
+                  </h3>
+                  <p className="mt-1.5 text-[14px] leading-6 text-[#525252]">
+                    Installed apps check GitHub Releases and swap in updates cleanly without touching your data.
+                  </p>
+                </DoubleBezelCard>
+              </RevealOnScroll>
+
+              <RevealOnScroll className="md:col-span-6">
+                <DoubleBezelCard className="h-full" innerClassName="flex flex-col justify-between p-6">
+                  <div>
+                    <AlertTriangle className="h-4 w-4 text-[#dc2626]" strokeWidth={1.5} aria-hidden="true" />
+                    <h3 className="mt-3 text-[18px] font-semibold text-black">
+                      Catch impossible states immediately
+                    </h3>
+                    <p className="mt-1.5 text-[14px] leading-6 text-[#525252]">
+                      Separates routine out-of-stock misses from real rule breaks like negative inventory.
+                    </p>
+                  </div>
+                  {firstViolation && (
+                    <div className="mt-4 rounded-[12px] border border-[#fecaca] bg-[#fef2f2] p-3 text-[12px] text-[#991b1b]">
+                      <div className="font-semibold">{firstViolation.invariantName}</div>
+                      <div className="mt-0.5 font-mono tabular-nums">
+                        {firstViolation.observedState} · {firstViolation.triggerEventId}
+                      </div>
+                    </div>
+                  )}
+                </DoubleBezelCard>
+              </RevealOnScroll>
+
+              <RevealOnScroll className="md:col-span-6" delayMs={50}>
+                <DoubleBezelCard className="h-full" innerClassName="flex flex-col justify-between p-6">
+                  <div>
+                    <CheckCircle2 className="h-4 w-4 text-[#0284c7]" strokeWidth={1.5} aria-hidden="true" />
+                    <h3 className="mt-3 text-[18px] font-semibold text-black">
+                      Clear what-if deltas
+                    </h3>
+                    <p className="mt-1.5 text-[14px] leading-6 text-[#525252]">
+                      Compare Baseline (20 units) vs. Higher Stock (50 units) with live engine differences.
+                    </p>
+                  </div>
+                  <div className="mt-4 grid grid-cols-2 gap-3 rounded-[12px] bg-[#fafafa] p-3.5 text-[13px]">
+                    <div>
+                      <div className="text-[12px] text-[#737373]">Extra completed</div>
+                      <div className="mt-0.5 text-[20px] font-semibold tabular-nums text-black">
+                        +{fulfilledGain}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[12px] text-[#737373]">Profit gain</div>
+                      <div className="mt-0.5 text-[20px] font-semibold tabular-nums text-black">
+                        +{formatMoney(marginGain)}
+                      </div>
+                    </div>
+                  </div>
+                </DoubleBezelCard>
+              </RevealOnScroll>
             </div>
           </div>
         </section>
 
-        {/* Asymmetric Bento Grid — Core Capabilities */}
-        <section id="features" className="border-t border-[#e5e5e5] bg-[#fafafa] py-20">
-          <div className="mx-auto max-w-[1200px] px-6">
-            <div className="max-w-[640px]">
-              <div className="text-[13px] font-medium text-[#737373]">Capabilities</div>
+        {/* How It Works */}
+        <section id="workflow" className="mx-auto max-w-[1200px] px-6 py-24 sm:py-28">
+          <RevealOnScroll>
+            <div className="max-w-[600px]">
+              <EyebrowBadge>How it works</EyebrowBadge>
               <h2
-                className="mt-2 text-[28px] font-semibold tracking-[-0.03em] text-black sm:text-[36px]"
+                className="mt-4 text-[30px] font-semibold tracking-[-0.03em] text-black sm:text-[40px]"
                 style={{ textWrap: 'balance' }}
               >
-                Built for clarity, not spreadsheets or guesswork
+                From rough idea to confident comparison in four steps
               </h2>
             </div>
+          </RevealOnScroll>
 
-            <div className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-12">
-              {/* Bento 1 (wide): Interactive React Flow Node Graph */}
-              <div className="flex flex-col justify-between rounded-[16px] border border-[#e5e5e5] bg-white p-6 md:col-span-7">
-                <div>
-                  <div className="flex items-center gap-2 text-[14px] font-medium text-[#737373]">
-                    <GitBranch className="h-4 w-4 text-black" aria-hidden="true" />
-                    Interactive node graph
-                  </div>
-                  <h3 className="mt-2 text-[20px] font-semibold tracking-tight text-black">
-                    Drag, snap, zoom, and wire operations visually
-                  </h3>
-                  <p className="mt-1.5 max-w-[520px] text-[14px] leading-6 text-[#525252]">
-                    Powered by React Flow on desktop with minimap, zoom controls, typed port validation, and full Undo/Redo. On mobile, switch effortlessly to a touch-friendly card list.
-                  </p>
-                </div>
-
-                <div className="mt-6 grid grid-cols-3 gap-2.5 rounded-[12px] border border-[#e5e5e5] bg-[#fafafa] p-4 text-[12px]">
-                  <div className="rounded-[8px] border border-[#e5e5e5] bg-white p-2.5">
-                    <div className="text-[#737373]">Demand</div>
-                    <div className="mt-0.5 font-semibold text-black tabular-nums">100 / 10h</div>
-                  </div>
-                  <div className="rounded-[8px] border border-black bg-white p-2.5">
-                    <div className="text-[#737373]">Inventory</div>
-                    <div className="mt-0.5 font-semibold text-black tabular-nums">20 units</div>
-                  </div>
-                  <div className="rounded-[8px] border border-[#e5e5e5] bg-white p-2.5">
-                    <div className="text-[#737373]">Processor</div>
-                    <div className="mt-0.5 font-semibold text-black tabular-nums">10 / hr</div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Bento 2 (narrow): Live Animated Simulation Runs */}
-              <div className="flex flex-col justify-between rounded-[16px] border border-[#e5e5e5] bg-white p-6 md:col-span-5">
-                <div>
-                  <div className="flex items-center gap-2 text-[14px] font-medium text-[#737373]">
-                    <Play className="h-4 w-4 text-black" aria-hidden="true" />
-                    Animated playback
-                  </div>
-                  <h3 className="mt-2 text-[20px] font-semibold tracking-tight text-black">
-                    Watch every run unfold from node one
-                  </h3>
-                  <p className="mt-1.5 text-[14px] leading-6 text-[#525252]">
-                    Pulses travel edge by edge using real engine events. Run at 1x, 2x, or 4x speed, pause mid-run, or skip straight to results anytime.
-                  </p>
-                </div>
-
-                <div className="mt-6 space-y-2 rounded-[12px] border border-[#e5e5e5] bg-[#fafafa] p-4">
-                  <div className="flex items-center justify-between text-[12px] text-[#737373] tabular-nums">
-                    <span>Playback progress</span>
-                    <span className="font-mono text-black">1x · 2x · 4x</span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e5e5e5]">
-                    <motion.div
-                      animate={prefersReduced ? { scaleX: 0.72 } : { scaleX: [0.15, 0.92, 0.15] }}
-                      transition={{ duration: 4.2, repeat: Infinity, ease: 'easeInOut' }}
-                      className="h-full w-full origin-left rounded-full bg-[#0284c7]"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Bento 3 (narrow): Guided Visual Rule Builder */}
-              <div className="flex flex-col justify-between rounded-[16px] border border-[#e5e5e5] bg-white p-6 md:col-span-5">
-                <div>
-                  <div className="flex items-center gap-2 text-[14px] font-medium text-[#737373]">
-                    <SlidersHorizontal className="h-4 w-4 text-black" aria-hidden="true" />
-                    No-code rule builder
-                  </div>
-                  <h3 className="mt-2 text-[20px] font-semibold tracking-tight text-black">
-                    Plain-English rules with dropdowns
-                  </h3>
-                  <p className="mt-1.5 text-[14px] leading-6 text-[#525252]">
-                    Edit stock guards and capacity limits without syntax—or toggle into Expression mode for custom safe formulas.
-                  </p>
-                </div>
-
-                <div className="mt-6 rounded-[10px] border border-[#e5e5e5] bg-[#fafafa] p-3.5 text-[12px] text-[#171717]">
-                  Pass when <strong className="font-semibold">current stock</strong> is{' '}
-                  <strong className="font-semibold">at least</strong>{' '}
-                  <strong className="font-semibold">order size</strong>, unless overselling is turned on.
-                </div>
-              </div>
-
-              {/* Bento 4 (wide): Launch / Flash-Sale Demand Waves */}
-              <div className="flex flex-col justify-between rounded-[16px] border border-[#e5e5e5] bg-white p-6 md:col-span-7">
-                <div>
-                  <div className="flex items-center gap-2 text-[14px] font-medium text-[#737373]">
-                    <BarChart3 className="h-4 w-4 text-black" aria-hidden="true" />
-                    Peak demand modeling
-                  </div>
-                  <h3 className="mt-2 text-[20px] font-semibold tracking-tight text-black">
-                    Simulate launch spikes and flash-sale surges
-                  </h3>
-                  <p className="mt-1.5 max-w-[520px] text-[14px] leading-6 text-[#525252]">
-                    Switch demand timing from steady flow to a 60% peak launch wave and spot bottlenecks before launch day.
-                  </p>
-                </div>
-                <div className="mt-4">
-                  <HourlyOrdersBarChart buckets={launchWaveRun.hourlyBuckets} height={140} />
-                </div>
-              </div>
-
-              {/* Bento 5 (half): Automatic Violation Detection */}
-              <div className="flex flex-col justify-between rounded-[16px] border border-[#e5e5e5] bg-white p-6 md:col-span-6">
-                <div>
-                  <div className="flex items-center gap-2 text-[14px] font-medium text-[#737373]">
-                    <AlertTriangle className="h-4 w-4 text-[#dc2626]" aria-hidden="true" />
-                    Invariant checker
-                  </div>
-                  <h3 className="mt-2 text-[20px] font-semibold tracking-tight text-black">
-                    Catch broken business rules instantly
-                  </h3>
-                  <p className="mt-1.5 text-[14px] leading-6 text-[#525252]">
-                    Separates normal rejections from impossible outcomes like negative inventory, pinpointing the exact trigger event.
-                  </p>
-                </div>
-                {firstViolation && (
-                  <div className="mt-5 rounded-[10px] border border-[#fecaca] bg-[#fef2f2] p-3.5 text-[12px] leading-5 text-[#991b1b]">
-                    <div className="font-medium">{firstViolation.invariantName}</div>
-                    <div className="mt-0.5 tabular-nums">
-                      {firstViolation.observedState} at {firstViolation.triggerEventId}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Bento 6 (half): Side-by-Side Scenario Comparison */}
-              <div className="flex flex-col justify-between rounded-[16px] border border-[#e5e5e5] bg-white p-6 md:col-span-6">
-                <div>
-                  <div className="flex items-center gap-2 text-[14px] font-medium text-[#737373]">
-                    <CheckCircle2 className="h-4 w-4 text-[#0284c7]" aria-hidden="true" />
-                    Decision comparison
-                  </div>
-                  <h3 className="mt-2 text-[20px] font-semibold tracking-tight text-black">
-                    Plain-English takeaways & visual deltas
-                  </h3>
-                  <p className="mt-1.5 text-[14px] leading-6 text-[#525252]">
-                    Compare Baseline (20 units) against Higher Stock (50 units) with live engine deltas side by side.
-                  </p>
-                </div>
-                <div className="mt-5 grid grid-cols-2 gap-3 rounded-[10px] border border-[#e5e5e5] bg-[#fafafa] p-3.5 text-[13px]">
-                  <div>
-                    <div className="text-[12px] text-[#737373]">Extra fulfilled</div>
-                    <div className="mt-0.5 text-[20px] font-semibold tabular-nums text-black">
-                      +{fulfilledGain}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[12px] text-[#737373]">Net margin gain</div>
-                    <div className="mt-0.5 text-[20px] font-semibold tabular-nums text-black">
-                      +{formatMoney(marginGain)}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* How It Works — 4 editorial steps */}
-        <section id="workflow" className="mx-auto max-w-[1200px] px-6 py-20">
-          <div className="max-w-[600px]">
-            <div className="text-[13px] font-medium text-[#737373]">How it works</div>
-            <h2
-              className="mt-2 text-[28px] font-semibold tracking-[-0.03em] text-black sm:text-[36px]"
-              style={{ textWrap: 'balance' }}
-            >
-              From blank idea to confident scenario in minutes
-            </h2>
-          </div>
-
-          <div className="mt-10 grid grid-cols-1 gap-8 border-t border-[#e5e5e5] pt-8 sm:grid-cols-2 lg:grid-cols-4">
-            {WORKFLOW_STEPS.map((step) => (
-              <div key={step.num}>
-                <div className="font-mono text-[13px] font-medium text-[#737373] tabular-nums">
+          <div className="mt-12 grid grid-cols-1 gap-8 border-t border-black/[0.06] pt-10 sm:grid-cols-2 lg:grid-cols-4">
+            {WORKFLOW_STEPS.map((step, idx) => (
+              <RevealOnScroll key={step.num} delayMs={idx * 45}>
+                <div className="font-mono text-[12px] font-medium text-[#737373] tabular-nums">
                   {step.num}
                 </div>
-                <h3 className="mt-2 text-[17px] font-semibold text-black">{step.title}</h3>
-                <p className="mt-1.5 text-[14px] leading-6 text-[#525252]">{step.description}</p>
-              </div>
+                <h3 className="mt-2.5 text-[18px] font-semibold text-black">{step.title}</h3>
+                <p className="mt-2 text-[14px] leading-6 text-[#525252]">{step.description}</p>
+              </RevealOnScroll>
             ))}
           </div>
         </section>
 
-        {/* Interactive Template Sandbox */}
-        <section id="examples" className="border-t border-[#e5e5e5] bg-[#fafafa] py-20">
+        {/* Install Runledger — PWA + .sh Background Daemon + Tauri v2 Desktop */}
+        <section id="install" className="border-t border-black/[0.06] bg-[#fafafa] py-24 sm:py-28">
           <div className="mx-auto max-w-[1200px] px-6">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-wrap items-center gap-3">
-                <div
-                  role="tablist"
-                  aria-label="Simulation example templates"
-                  className="inline-grid h-9 grid-cols-3 rounded-[10px] bg-[#eaeaea] p-1"
+            <RevealOnScroll>
+              <div className="max-w-[680px]">
+                <EyebrowBadge>Install Runledger</EyebrowBadge>
+                <h2
+                  className="mt-4 text-[30px] font-semibold tracking-[-0.03em] text-black sm:text-[40px]"
+                  style={{ textWrap: 'balance' }}
                 >
-                  {PREVIEW_OPTIONS.map((opt) => {
-                    const active = opt.id === previewId;
-                    return (
-                      <button
-                        key={opt.id}
-                        role="tab"
-                        type="button"
-                        aria-selected={active}
-                        onClick={() => setPreviewId(opt.id)}
-                        className={`inline-flex items-center justify-center whitespace-nowrap rounded-[6px] px-3 text-[12px] font-medium transition-colors ${
-                          active ? 'bg-white text-black shadow-xs' : 'text-[#525252] hover:text-black'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <span className="text-[13px] text-[#737373]">{activePreviewMeta.caption}</span>
+                  Run it in your browser, in the background, or as a desktop app
+                </h2>
+                <p className="mt-3 text-[15px] leading-7 text-[#525252]">
+                  Choose the local setup that fits your device. All options keep your data privately on your machine with zero account required.
+                </p>
               </div>
+            </RevealOnScroll>
 
-              <button
-                type="button"
-                onClick={() => onOpenWorkspace(previewId)}
-                className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[26px] bg-black px-4 text-[13px] font-medium text-[#fafafa] transition-opacity hover:opacity-85"
-              >
-                Open template
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
+            <div className="mt-12 grid grid-cols-1 gap-5 lg:grid-cols-3">
+              <RevealOnScroll>
+                <DoubleBezelCard className="h-full" innerClassName="flex flex-col justify-between p-6">
+                  <div>
+                    <Download className="h-5 w-5 text-black" strokeWidth={1.5} aria-hidden="true" />
+                    <h3 className="mt-3 text-[19px] font-semibold text-black">
+                      Web & Phone App (PWA)
+                    </h3>
+                    <p className="mt-2 text-[14px] leading-6 text-[#525252]">
+                      Works right now offline with IndexedDB storage and automatic Service Worker update notifications.
+                    </p>
+                  </div>
+                  <div className="mt-6">
+                    <button
+                      type="button"
+                      onClick={() => onOpenWorkspace('online_store')}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-black px-4 text-[13px] font-medium text-[#fafafa] hover:opacity-90"
+                    >
+                      Launch in Browser
+                    </button>
+                  </div>
+                </DoubleBezelCard>
+              </RevealOnScroll>
 
-            <div className="mt-5 rounded-[14px] border border-[#e5e5e5] bg-white p-5 sm:p-6">
-              <div className="flex flex-col gap-4 border-b border-[#e5e5e5] pb-5 md:flex-row md:items-end md:justify-between">
-                <div>
-                  <div className="text-[12px] text-[#737373]">
-                    Seed {previewData.result.assumptions.seed} · Engine{' '}
-                    {previewData.result.assumptions.engineVersion} · Simulated assumptions
+              <RevealOnScroll delayMs={60}>
+                <DoubleBezelCard className="h-full" innerClassName="flex flex-col justify-between p-6">
+                  <div>
+                    <Terminal className="h-5 w-5 text-black" strokeWidth={1.5} aria-hidden="true" />
+                    <h3 className="mt-3 text-[19px] font-semibold text-black">
+                      Background Runner (.sh)
+                    </h3>
+                    <p className="mt-2 text-[14px] leading-6 text-[#525252]">
+                      Runs quietly on <span className="font-mono text-[12px]">127.0.0.1</span> with a local Control Panel (<span className="font-mono text-[12px]">/panel</span>) to Open, Update, or Stop—plus SQLite storage.
+                    </p>
                   </div>
-                  <h2 className="mt-1 text-[20px] font-semibold tracking-tight text-black">
-                    {previewData.project.name}
-                  </h2>
-                  <p className="mt-1 max-w-[640px] text-[14px] text-[#525252]">
-                    {previewData.project.model.description}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 text-[13px] font-medium">
-                  {previewData.result.metrics.violationCount > 0 ? (
-                    <span className="inline-flex items-center gap-1.5 text-[#dc2626]">
-                      <AlertTriangle className="h-4 w-4" aria-hidden="true" />
-                      {previewData.result.metrics.violationCount} invariant violations detected
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 text-[#0a0a0a]">
-                      <CheckCircle2 className="h-4 w-4 text-[#0284c7]" aria-hidden="true" />
-                      All {previewData.result.metrics.invariantsEvaluated} checks passed
-                    </span>
-                  )}
-                </div>
-              </div>
+                  <div className="mt-5 flex items-center justify-between gap-2 rounded-[12px] bg-[#fafafa] px-3 py-2.5 ring-1 ring-black/[0.06]">
+                    <code className="truncate font-mono text-[11px] text-black">{INSTALL_CMD}</code>
+                    <button
+                      type="button"
+                      onClick={handleCopyCommand}
+                      aria-label="Copy install command"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-black ring-1 ring-black/[0.08] hover:bg-[#f5f5f5]"
+                    >
+                      {copiedCmd ? (
+                        <Check className="h-3.5 w-3.5 text-[#0284c7]" strokeWidth={2} />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      )}
+                    </button>
+                  </div>
+                </DoubleBezelCard>
+              </RevealOnScroll>
 
-              <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-                <div>
-                  <div className="text-[12px] text-[#737373]">Incoming</div>
-                  <div className="mt-0.5 text-[20px] font-semibold tabular-nums text-black">
-                    {previewData.result.metrics.incomingOrders}
+              <RevealOnScroll delayMs={120}>
+                <DoubleBezelCard className="h-full" innerClassName="flex flex-col justify-between p-6">
+                  <div>
+                    <Database className="h-5 w-5 text-black" strokeWidth={1.5} aria-hidden="true" />
+                    <h3 className="mt-3 text-[19px] font-semibold text-black">
+                      Desktop App (Tauri v2)
+                    </h3>
+                    <p className="mt-2 text-[14px] leading-6 text-[#525252]">
+                      Full <span className="font-mono text-[12px]">src-tauri/</span> scaffold with system tray hide-to-background, SQLite plugin, and signed GitHub Releases updater. Build locally via <span className="font-mono text-[12px]">cargo tauri build</span>.
+                    </p>
                   </div>
-                </div>
-                <div>
-                  <div className="text-[12px] text-[#737373]">Fulfilled</div>
-                  <div className="mt-0.5 text-[20px] font-semibold tabular-nums text-black">
-                    {previewData.result.metrics.fulfilledOrders}
+                  <div className="mt-5 rounded-[12px] bg-[#fafafa] px-3.5 py-2.5 text-[12px] text-[#525252]">
+                    Note: native Rust installers must be compiled on macOS, Windows, or Linux (or via GitHub Actions).
                   </div>
-                </div>
-                <div>
-                  <div className="text-[12px] text-[#737373]">Rejected</div>
-                  <div className="mt-0.5 text-[20px] font-semibold tabular-nums text-black">
-                    {previewData.result.metrics.rejectedOrders}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[12px] text-[#737373]">
-                    Payment fail ({formatPercent(previewData.result.assumptions.failureProbability)})
-                  </div>
-                  <div className="mt-0.5 text-[20px] font-semibold tabular-nums text-black">
-                    {previewData.result.metrics.failedPayments}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[12px] text-[#737373]">Ending stock</div>
-                  <div
-                    className={`mt-0.5 text-[20px] font-semibold tabular-nums ${
-                      previewData.result.metrics.remainingInventory < 0
-                        ? 'text-[#dc2626]'
-                        : 'text-black'
-                    }`}
-                  >
-                    {previewData.result.metrics.remainingInventory}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[12px] text-[#737373]">Net margin</div>
-                  <div className="mt-0.5 text-[20px] font-semibold tabular-nums text-black">
-                    {formatMoney(previewData.result.metrics.netMargin)}
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
-                <div>
-                  <h3 className="mb-2 text-[14px] font-medium text-[#0a0a0a]">
-                    Orders by Simulated Hour
-                  </h3>
-                  <HourlyOrdersBarChart buckets={previewData.result.hourlyBuckets} height={190} />
-                </div>
-                <div>
-                  <h3 className="mb-2 text-[14px] font-medium text-[#0a0a0a]">
-                    Inventory Trajectory
-                  </h3>
-                  <InventoryAreaChart
-                    buckets={previewData.result.hourlyBuckets}
-                    startingInventory={previewData.result.assumptions.initialStock}
-                    height={190}
-                  />
-                </div>
-              </div>
+                </DoubleBezelCard>
+              </RevealOnScroll>
             </div>
           </div>
         </section>
 
-        {/* FAQ Accordion */}
-        <section id="faq" className="mx-auto max-w-[820px] px-6 py-20">
-          <div className="text-center">
-            <div className="text-[13px] font-medium text-[#737373]">FAQ</div>
-            <h2
-              className="mt-2 text-[28px] font-semibold tracking-[-0.03em] text-black sm:text-[36px]"
-              style={{ textWrap: 'balance' }}
-            >
-              Common questions
-            </h2>
-          </div>
+        {/* FAQ */}
+        <section id="faq" className="mx-auto max-w-[820px] px-6 py-24 sm:py-28">
+          <RevealOnScroll>
+            <div className="text-center">
+              <EyebrowBadge>FAQ</EyebrowBadge>
+              <h2
+                className="mt-4 text-[30px] font-semibold tracking-[-0.03em] text-black sm:text-[40px]"
+                style={{ textWrap: 'balance' }}
+              >
+                Common questions
+              </h2>
+            </div>
+          </RevealOnScroll>
 
-          <div className="mt-10 divide-y divide-[#e5e5e5] border-y border-[#e5e5e5]">
+          <div className="mt-12 divide-y divide-black/[0.08] border-y border-black/[0.08]">
             {FAQ_ITEMS.map((item, idx) => {
               const isOpen = openFaqIdx === idx;
               return (
@@ -726,13 +767,14 @@ export function LandingPage({
                     type="button"
                     aria-expanded={isOpen}
                     onClick={() => setOpenFaqIdx(isOpen ? null : idx)}
-                    className="flex w-full items-center justify-between gap-4 py-5 text-left"
+                    className="flex min-h-[60px] w-full items-center justify-between gap-4 py-5 text-left"
                   >
                     <span className="text-[15px] font-medium text-black">{item.question}</span>
                     <ChevronDown
-                      className={`h-4 w-4 shrink-0 text-[#737373] transition-transform duration-200 ${
+                      className={`h-4 w-4 shrink-0 text-[#737373] transition-transform duration-300 ease-swift ${
                         isOpen ? 'rotate-180' : ''
                       }`}
+                      strokeWidth={1.5}
                       aria-hidden="true"
                     />
                   </button>
@@ -742,7 +784,7 @@ export function LandingPage({
                         initial={prefersReduced ? false : { opacity: 0, height: 0 }}
                         animate={{ opacity: 1, height: 'auto' }}
                         exit={prefersReduced ? undefined : { opacity: 0, height: 0 }}
-                        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                        transition={{ duration: 0.2, ease: [0.32, 0.72, 0, 1] }}
                         className="overflow-hidden"
                       >
                         <p className="pb-5 text-[14px] leading-6 text-[#525252]">{item.answer}</p>
@@ -755,65 +797,63 @@ export function LandingPage({
           </div>
         </section>
 
-        {/* Closing CTA Band */}
-        <section className="border-t border-[#e5e5e5] bg-[#fafafa] py-16">
-          <div className="mx-auto max-w-[720px] px-6 text-center">
+        {/* Closing CTA */}
+        <section className="border-t border-black/[0.06] bg-[#fafafa] py-20">
+          <div className="mx-auto max-w-[700px] px-6 text-center">
             <h2
-              className="text-[28px] font-semibold tracking-[-0.03em] text-black sm:text-[34px]"
+              className="text-[30px] font-semibold tracking-[-0.03em] text-black sm:text-[38px]"
               style={{ textWrap: 'balance' }}
             >
               Ready to test your next launch plan?
             </h2>
             <p className="mt-3 text-[15px] text-[#525252]">
-              Start from a built-in template or build your own operational flow from scratch—locally and privately.
+              Launch privately with built-in templates—no sign-up needed.
             </p>
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-              <button
+            <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+              <IslandButton
                 type="button"
                 onClick={() => onOpenWorkspace('online_store')}
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-[26px] bg-black px-5 text-[14px] font-medium text-[#fafafa] transition-opacity hover:opacity-85"
+                className="min-h-[48px]"
               >
-                Open Workspace
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </button>
+                Launch Workspace
+              </IslandButton>
               <button
                 type="button"
-                onClick={() => onOpenWorkspace('blank')}
-                className="inline-flex h-10 items-center justify-center rounded-[26px] border border-[#e5e5e5] bg-white px-5 text-[14px] font-medium text-[#171717] transition-colors hover:bg-[#f5f5f5]"
+                onClick={() => onOpenDocs('architecture')}
+                className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-white px-6 text-[14px] font-medium text-[#171717] ring-1 ring-black/10 transition-colors hover:bg-[#f5f5f5]"
               >
-                Start blank model
+                Read Documentation
               </button>
             </div>
           </div>
         </section>
       </main>
 
-      {/* Quiet single-sentence attribution footer */}
-      <footer className="flex min-h-24 items-center justify-center border-t border-[#e5e5e5] bg-white px-6 py-6 text-center">
-        <p className="text-[14px] leading-7 text-[#737373]">
-          Runledger v2.0 · Local-first business simulation workbench with no account required. Review{' '}
+      <footer className="flex min-h-24 items-center justify-center border-t border-black/[0.06] bg-white px-6 py-8 text-center">
+        <p className="text-[13px] leading-7 text-[#737373]">
+          Runledger v{APP_VERSION} · Local-first business simulation workbench with zero accounts required.{' '}
+          <button
+            type="button"
+            onClick={() => onOpenWorkspace()}
+            className="font-medium text-black underline underline-offset-4 hover:opacity-70"
+          >
+            Launch App
+          </button>{' '}
+          ·{' '}
           <button
             type="button"
             onClick={() => onOpenDocs('architecture')}
             className="font-medium text-[#737373] underline underline-offset-4 hover:text-black"
           >
-            architecture
-          </button>
-          ,{' '}
-          <button
-            type="button"
-            onClick={() => onOpenDocs('prd')}
-            className="font-medium text-[#737373] underline underline-offset-4 hover:text-black"
-          >
-            PRD scope
-          </button>
-          , and{' '}
+            Architecture & Docs
+          </button>{' '}
+          ·{' '}
           <button
             type="button"
             onClick={() => onOpenDocs('limits')}
             className="font-medium text-[#737373] underline underline-offset-4 hover:text-black"
           >
-            reproducibility limits
+            Reproducibility Limits
           </button>
           .
         </p>

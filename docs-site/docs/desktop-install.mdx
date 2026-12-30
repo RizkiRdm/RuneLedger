@@ -1,0 +1,32 @@
+---
+title: Desktop Install (Tauri v2 & .sh Runner)
+---
+
+Runledger ships two local desktop options:
+
+## Option 1: Local `.sh` Background Runner (Works Anywhere With Node 20+)
+
+```bash
+bash scripts/install.sh
+runledger start
+runledger panel
+```
+
+This starts a private loopback server strictly on `127.0.0.1:4173`. Open `/panel` to **Open Runledger**, **Check for Updates**, or **Stop Running**. All data lives safely under `~/.runledger/data/`.
+
+## Option 2: Tauri v2 Native Desktop App
+
+The full official Tauri v2 scaffold is located in `src-tauri/`:
+
+- **Hide-to-tray background mode** (`TrayIconBuilder` + `api.prevent_close()`).
+- **SQLite persistence** (`tauri-plugin-sql`).
+- **Signed auto-updater & restart** (`tauri-plugin-updater` + `tauri-plugin-process`).
+
+Because cloud sandboxes cannot compile native OS binaries (`.dmg`, `.msi`, `.AppImage`), run locally with Rust installed:
+
+```bash
+npx @tauri-apps/cli dev
+npx @tauri-apps/cli build
+```
+
+Or tag a release (`git tag v3.0.0 && git push --tags`) to trigger `.github/workflows/release.yml`.

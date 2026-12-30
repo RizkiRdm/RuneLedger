@@ -6,10 +6,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
+  Check,
+  Database,
   FolderOpen,
   HelpCircle,
   Play,
+  RefreshCw,
   Save,
+  Undo2,
   Upload,
 } from 'lucide-react';
 import type { FlowPlaybackVisualState } from '../domain/flowAdapter';
@@ -29,6 +34,10 @@ import {
   type PlaybackTimeline,
 } from '../engine/playback';
 import {
+  compileTokenJuiceTimeline,
+  type CompiledJuiceFrame,
+} from '../engine/tokenJourneys';
+import {
   createSimulationSession,
   runBatchExperiment,
   runSimulation,
@@ -40,21 +49,30 @@ import {
   markOnboardingTourSeen,
   ONBOARDING_TOUR_STEPS,
 } from '../onboarding/tourSteps';
+import {
+  getStorageDisplayLabel,
+  type StorageBackendKind,
+} from '../persistence/repository';
+import type { AppUpdateState } from '../updates/useAppUpdater';
 import { downloadTextFile } from '../utils/format';
 import { CompareView } from './CompareView';
 import { ImportExportModal, ProjectsModal } from './Modals';
 import { ModelBuilderView } from './ModelBuilderView';
 import { OnboardingTour } from './OnboardingTour';
+import { IslandButton } from './primitives';
 import { ResultsView } from './ResultsView';
 import { ScenarioRunView } from './ScenarioRunView';
 import { SimulationPlaybackBar } from './SimulationPlaybackBar';
+import { UpdateBanner } from './UpdateBanner';
 
 type WorkspaceTab = 'builder' | 'scenario' | 'results' | 'compare';
 
 interface WorkspaceShellProps {
   projects: ProjectRecord[];
   activeProject: ProjectRecord;
+  storageBackend: StorageBackendKind;
   storageWarning?: string;
+  updater: AppUpdateState;
   onBackToLanding: () => void;
   onOpenDocs: (tab?: 'architecture' | 'prd' | 'limits') => void;
   onSelectProject: (id: string) => void;
@@ -63,7 +81,7 @@ interface WorkspaceShellProps {
   onDeleteProject: (id: string) => void;
   onImportProject: (imported: ProjectRecord) => void;
   onUpdateProject: (id: string, updater: (prev: ProjectRecord) => ProjectRecord) => void;
-  onSaveAll: () => { ok: true } | { ok: false; message: string };
+  onSaveAll: () => Promise<{ ok: true } | { ok: false; message: string }>;
   installButton?: React.ReactNode;
   installBanner?: React.ReactNode;
 }
@@ -71,7 +89,9 @@ interface WorkspaceShellProps {
 export function WorkspaceShell({
   projects,
   activeProject,
+  storageBackend,
   storageWarning,
+  updater,
   onBackToLanding,
   onOpenDocs,
   onSelectProject,
@@ -90,12 +110,17 @@ export function WorkspaceShell({
   );
   const [showProjectsModal, setShowProjectsModal] = useState(false);
   const [showImportExportModal, setShowImportExportModal] = useState(false);
-  const [toast, setToast] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [toast, setToast] = useState<{
+    kind: 'ok' | 'error';
+    text: string;
+    undoAction?: () => void;
+  } | null>(null);
   const [undoStack, setUndoStack] = useState<BusinessModel[]>([]);
   const [redoStack, setRedoStack] = useState<BusinessModel[]>([]);
 
-  // Live node-by-node simulation animation state
+  // Live node-by-node simulation animation state (Anime.js v3 game-feel overlay)
   const [playbackTimeline, setPlaybackTimeline] = useState<PlaybackTimeline | null>(null);
+  const [juiceFrames, setJuiceFrames] = useState<CompiledJuiceFrame[]>([]);
   const [playbackFrameIdx, setPlaybackFrameIdx] = useState<number>(0);
   const [playbackPaused, setPlaybackPaused] = useState<boolean>(false);
   const [playbackSpeed, setPlaybackSpeed] = useState<PlaybackSpeed>(1);
@@ -120,17 +145,21 @@ export function WorkspaceShell({
     }
   }, []);
 
-  const notify = useCallback((kind: 'ok' | 'error', text: string) => {
-    setToast({ kind, text });
-    window.setTimeout(() => {
-      setToast((curr) => (curr?.text === text ? null : curr));
-    }, 3500);
-  }, []);
+  const notify = useCallback(
+    (kind: 'ok' | 'error', text: string, undoAction?: () => void) => {
+      setToast({ kind, text, undoAction });
+      window.setTimeout(() => {
+        setToast((curr) => (curr?.text === text ? null : curr));
+      }, undoAction ? 6000 : 3500);
+    },
+    []
+  );
 
   const finishPlaybackToResults = useCallback(
     (skipped: boolean) => {
       const res = lastFinishedResultRef.current;
       setPlaybackTimeline(null);
+      setJuiceFrames([]);
       setPlaybackFrameIdx(0);
       setPlaybackPaused(false);
       setActiveTab('results');
@@ -172,6 +201,9 @@ export function WorkspaceShell({
 
   const currentPlaybackFrame =
     playbackTimeline?.frames[Math.min(playbackFrameIdx, Math.max(0, playbackTimeline.frames.length - 1))] ?? null;
+
+  const currentJuiceFrame: CompiledJuiceFrame | null =
+    juiceFrames[Math.min(playbackFrameIdx, Math.max(0, juiceFrames.length - 1))] ?? null;
 
   const playbackVisualState: FlowPlaybackVisualState | null = useMemo(() => {
     if (!currentPlaybackFrame) return null;
@@ -294,6 +326,8 @@ export function WorkspaceShell({
 
   const handleDeleteScenario = (scenarioId: string) => {
     if (activeProject.model.scenarios.length <= 1) return;
+    const removed = activeProject.model.scenarios.find((s) => s.id === scenarioId);
+    const prevSnapshot = structuredClone(activeProject.model);
     const remaining = activeProject.model.scenarios.filter((s) => s.id !== scenarioId);
     handleChangeModel((m) => ({
       ...m,
@@ -301,6 +335,17 @@ export function WorkspaceShell({
     }));
     if (activeScenarioId === scenarioId) {
       setActiveScenarioId(remaining[0].id);
+    }
+    if (removed) {
+      notify('ok', `Deleted "${removed.name}".`, () => {
+        onUpdateProject(activeProject.id, (prev) => ({
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          model: prevSnapshot,
+        }));
+        setActiveScenarioId(removed.id);
+        setToast(null);
+      });
     }
   };
 
@@ -334,10 +379,16 @@ export function WorkspaceShell({
       return;
     }
 
-    // Launch continuous node-by-node animation starting from the beginning node
+    // Launch continuous node-by-node Anime.js animation starting from the beginning node
     lastFinishedResultRef.current = res;
     const timeline = compilePlaybackTimeline(activeProject.model, res);
+    const compiledJuice = compileTokenJuiceTimeline(
+      activeProject.model,
+      res,
+      timeline.frames.length
+    );
     setPlaybackTimeline(timeline);
+    setJuiceFrames(compiledJuice);
     setPlaybackFrameIdx(0);
     setPlaybackPaused(false);
     setActiveTab('builder');
@@ -411,14 +462,27 @@ export function WorkspaceShell({
     notify('ok', `Completed ${summary.completedRuns}/${summary.requestedRuns} seeded runs.`);
   };
 
-  const handleSave = () => {
-    const res = onSaveAll();
+  const handleSave = async () => {
+    const res = await onSaveAll();
     if (res.ok) {
-      notify('ok', 'Project saved to local browser storage.');
+      const label = getStorageDisplayLabel(storageBackend).shortLabel;
+      notify('ok', `Project saved locally (${label}).`);
     } else {
       notify('error', res.message);
     }
   };
+
+  // Keyboard shortcut: Ctrl/Cmd + Enter runs the active scenario immediately
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && validation.valid) {
+        event.preventDefault();
+        handleRunFull();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const handleExportEventsCsv = (result: SimulationResult) => {
     const res = csvEventHistoryExportAdapter.execute(result, [
@@ -433,10 +497,34 @@ export function WorkspaceShell({
     notify('ok', 'Exported ordered event history CSV.');
   };
 
+  const storageLabel = getStorageDisplayLabel(storageBackend);
+  const completedSteps: Record<WorkspaceTab, boolean> = {
+    builder: validation.valid,
+    scenario: Boolean(activeScenario),
+    results: Boolean(latestRun),
+    compare:
+      Object.values(activeProject.runsByScenario).filter((arr) => arr && arr.length > 0).length >= 2,
+  };
+
+  const nextStepMeta: { label: string; action: () => void } =
+    activeTab === 'builder'
+      ? { label: 'Next: Set Test', action: () => setActiveTab('scenario') }
+      : activeTab === 'scenario'
+        ? {
+            label: latestRun ? 'Next: Results' : 'Run & Watch',
+            action: () => (latestRun ? setActiveTab('results') : handleRunFull()),
+          }
+        : activeTab === 'results'
+          ? { label: 'Next: Compare', action: () => setActiveTab('compare') }
+          : { label: 'Run Again', action: () => handleRunFull() };
+
   return (
-    <div className="min-h-screen bg-[#fafafa] text-black">
-      {/* Sticky 64px Header — matches DESIGN.md */}
-      <header className="sticky top-0 z-30 h-16 border-b border-[#e5e5e5] bg-white">
+    <div className="min-h-[100dvh] bg-[#fafafa] text-black">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+      {/* Sticky 64px Header — matches Soft Structuralism */}
+      <header className="sticky top-0 z-30 h-16 border-b border-black/[0.06] bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6">
           <div data-tour="header-project" className="flex min-w-0 items-center gap-1.5 sm:gap-3">
             <button
@@ -486,11 +574,13 @@ export function WorkspaceShell({
             </button>
             <button
               type="button"
-              onClick={handleSave}
+              onClick={() => {
+                void handleSave();
+              }}
               aria-label="Save project"
               className="inline-flex h-10 w-10 items-center justify-center gap-1.5 rounded-[8px] bg-[#f5f5f5] text-[13px] font-medium text-[#171717] hover:bg-[#eaeaea] sm:h-8 sm:w-auto sm:px-2.5"
             >
-              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              <Save className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
               <span className="hidden sm:inline">Save</span>
             </button>
             <button
@@ -509,30 +599,45 @@ export function WorkspaceShell({
 
       {installBanner}
 
-      <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6 sm:py-6">
+      <main id="main-content" className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6 sm:py-6">
+        {updater.availableRelease && (
+          <div className="mb-4">
+            <UpdateBanner
+              release={updater.availableRelease}
+              currentVersion={updater.currentVersion}
+              applying={updater.applying}
+              onUpdate={() => {
+                void updater.applyUpdateAndRestart();
+              }}
+              onLater={updater.dismissUpdate}
+            />
+          </div>
+        )}
+
         {storageWarning && (
-          <div className="mb-4 rounded-[10px] border border-[#fde68a] bg-[#fffbeb] px-4 py-2.5 text-[13px] text-[#92400e]">
+          <div className="mb-4 rounded-[12px] border border-[#fde68a] bg-[#fffbeb] px-4 py-2.5 text-[13px] text-[#92400e]">
             {storageWarning}
           </div>
         )}
 
-        {/* Workspace Tab Navigation (DESIGN.md segmented track) */}
-        <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        {/* Guided 4-Step Workflow Bar (Krug/Nielsen plain labels + progress checkmarks + Next CTA) */}
+        <div className="mb-6 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div
             role="tablist"
             data-tour="workspace-tabs"
-            aria-label="Workspace sections"
-            className="flex h-9 w-full items-center gap-1 overflow-x-auto rounded-[10px] bg-[#f5f5f5] p-1 sm:w-auto"
+            aria-label="Guided simulation steps"
+            className="flex w-full items-center gap-1 overflow-x-auto rounded-full bg-white p-1.5 ring-1 ring-black/[0.06] sm:w-auto"
           >
             {(
               [
-                { id: 'builder', label: 'Builder', fullLabel: 'Model Builder' },
-                { id: 'scenario', label: 'Scenario', fullLabel: 'Scenario & Run' },
-                { id: 'results', label: 'Results', fullLabel: 'Results' },
-                { id: 'compare', label: 'Compare', fullLabel: 'Compare' },
+                { id: 'builder', step: '1', label: 'Build', fullLabel: '1. Build' },
+                { id: 'scenario', step: '2', label: 'Test', fullLabel: '2. Test' },
+                { id: 'results', step: '3', label: 'Results', fullLabel: '3. Results' },
+                { id: 'compare', step: '4', label: 'Compare', fullLabel: '4. Compare' },
               ] as const
             ).map((tab) => {
               const active = activeTab === tab.id;
+              const done = completedSteps[tab.id];
               return (
                 <button
                   key={tab.id}
@@ -540,12 +645,15 @@ export function WorkspaceShell({
                   type="button"
                   aria-selected={active}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex h-7 flex-1 shrink-0 items-center justify-center whitespace-nowrap rounded-[6px] px-3 text-[13px] font-medium transition-colors sm:flex-none ${
+                  className={`inline-flex min-h-[40px] flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] font-medium transition-colors ease-swift sm:min-h-[34px] sm:flex-none ${
                     active
-                      ? 'bg-white text-black shadow-xs'
-                      : 'text-[#737373] hover:text-black'
+                      ? 'bg-black text-white'
+                      : 'text-[#525252] hover:bg-[#f5f5f5] hover:text-black'
                   }`}
                 >
+                  {done && !active && (
+                    <Check className="h-3.5 w-3.5 text-[#0284c7]" strokeWidth={2} aria-hidden="true" />
+                  )}
                   <span className="sm:hidden">{tab.label}</span>
                   <span className="hidden sm:inline">{tab.fullLabel}</span>
                 </button>
@@ -553,17 +661,32 @@ export function WorkspaceShell({
             })}
           </div>
 
-          <div className="flex items-center justify-between gap-3 text-[12px] text-[#737373] sm:justify-end">
-            <span>
-              Scenario: <strong className="font-medium text-black">{activeScenario?.name}</strong>
-            </span>
-            <button
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
+            <div className="flex items-center gap-2 text-[12px] text-[#737373]">
+              <span
+                title={storageLabel.description}
+                className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-medium text-[#525252] ring-1 ring-black/[0.06]"
+              >
+                <Database className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+                {storageLabel.shortLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowImportExportModal(true)}
+                className="underline underline-offset-4 hover:text-black sm:hidden"
+              >
+                Import/Export
+              </button>
+            </div>
+            <IslandButton
               type="button"
-              onClick={() => setShowImportExportModal(true)}
-              className="underline underline-offset-4 hover:text-black sm:hidden"
+              onClick={nextStepMeta.action}
+              disabled={!validation.valid && nextStepMeta.label === 'Run & Watch'}
+              icon={<ArrowRight className="h-4 w-4" strokeWidth={1.5} />}
+              className="min-h-[44px] text-[13px] sm:min-h-0"
             >
-              Import/Export
-            </button>
+              {nextStepMeta.label}
+            </IslandButton>
           </div>
         </div>
 
@@ -575,6 +698,9 @@ export function WorkspaceShell({
             canRedo={redoStack.length > 0}
             isPlaybackActive={Boolean(playbackTimeline)}
             playbackState={playbackVisualState}
+            juiceFrame={currentJuiceFrame}
+            playbackSpeed={playbackSpeed}
+            isPlaybackPaused={playbackPaused}
             playbackBar={
               playbackTimeline && currentPlaybackFrame ? (
                 <SimulationPlaybackBar
@@ -640,15 +766,15 @@ export function WorkspaceShell({
         )}
       </main>
 
-      <footer className="mt-10 flex min-h-20 items-center justify-center border-t border-[#e5e5e5] bg-white px-6 py-4 text-center">
+      <footer className="mt-10 flex min-h-20 flex-col items-center justify-center gap-2 border-t border-black/[0.06] bg-white px-6 py-5 text-center sm:flex-row sm:gap-5">
         <p className="text-[13px] text-[#737373]">
-          All models stay local in your browser. Inspect{' '}
+          Runledger v{updater.currentVersion} · Stored locally ({storageLabel.shortLabel}). Inspect{' '}
           <button
             type="button"
             onClick={() => onOpenDocs('architecture')}
             className="font-medium underline underline-offset-4 hover:text-black"
           >
-            architecture
+            docs
           </button>{' '}
           or{' '}
           <button
@@ -660,18 +786,48 @@ export function WorkspaceShell({
           </button>
           .
         </p>
+        <button
+          type="button"
+          disabled={updater.checking}
+          onClick={() => {
+            void updater.checkNow(true);
+          }}
+          className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#525252] hover:text-black disabled:opacity-50"
+        >
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${updater.checking ? 'animate-spin' : ''}`}
+            strokeWidth={1.5}
+            aria-hidden="true"
+          />
+          {updater.checking ? 'Checking...' : 'Check for updates'}
+        </button>
+        {updater.statusMessage && (
+          <span className="text-[12px] text-[#525252]" role="status">
+            {updater.statusMessage}
+          </span>
+        )}
       </footer>
 
       {toast && (
         <div
           role="status"
-          className={`fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 right-4 z-50 rounded-[10px] border px-4 py-2.5 text-[13px] font-medium shadow-md sm:left-auto sm:right-5 sm:max-w-[380px] ${
+          className={`fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 right-4 z-50 flex items-center justify-between gap-3 rounded-[14px] border px-4 py-3 text-[13px] font-medium shadow-md sm:left-auto sm:right-5 sm:max-w-[420px] ${
             toast.kind === 'ok'
               ? 'border-[#e5e5e5] bg-black text-[#fafafa]'
               : 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]'
           }`}
         >
-          {toast.text}
+          <span>{toast.text}</span>
+          {toast.undoAction && (
+            <button
+              type="button"
+              onClick={toast.undoAction}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-3 py-1 text-[12px] font-semibold text-white hover:bg-white/25"
+            >
+              <Undo2 className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+              Undo
+            </button>
+          )}
         </div>
       )}
 

@@ -1,0 +1,14 @@
+---
+title: Auto-Updates & Releases
+---
+
+When you publish a new release, installed apps notify users calmly with an **Update & Restart** / **Later** banner:
+
+- **PWA**: Service Worker detects the new build and swaps cleanly after saving pending work.
+- **`.sh` Runner**: Calls `/api/update/check` and updates `~/.runledger/app/` while preserving `~/.runledger/data/`.
+- **Tauri v2 Desktop**: Reads signed `latest.json` from GitHub Releases and restarts automatically via `tauri-plugin-updater` + `tauri-plugin-process`.
+
+## Publishing a new version
+
+1. Bump version in `package.json`, `src/updates/version.ts`, `public/version.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`.
+2. Push a Git tag (e.g., `v3.1.0`) so GitHub Actions builds installers and updates `latest.json`.

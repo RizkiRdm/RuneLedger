@@ -40,6 +40,8 @@ import type {
   ValidationResult,
 } from '../domain/types';
 import { ALLOWED_CONTEXT_VARIABLES } from '../rules/expression';
+import type { PlaybackSpeed } from '../engine/playback';
+import type { CompiledJuiceFrame } from '../engine/tokenJourneys';
 import { ModelFlowCanvas } from './ModelFlowCanvas';
 import { RuleExpressionEditor } from './RuleExpressionEditor';
 
@@ -51,6 +53,9 @@ interface ModelBuilderViewProps {
   playbackBar?: React.ReactNode;
   playbackState?: FlowPlaybackVisualState | null;
   isPlaybackActive?: boolean;
+  juiceFrame?: CompiledJuiceFrame | null;
+  playbackSpeed?: PlaybackSpeed;
+  isPlaybackPaused?: boolean;
   onUndo?: () => void;
   onRedo?: () => void;
   onChangeModel: (
@@ -67,6 +72,9 @@ export function ModelBuilderView({
   playbackBar,
   playbackState = null,
   isPlaybackActive = false,
+  juiceFrame = null,
+  playbackSpeed = 1,
+  isPlaybackPaused = false,
   onUndo,
   onRedo,
   onChangeModel,
@@ -270,57 +278,62 @@ export function ModelBuilderView({
     <div className="space-y-5">
       {/* Model metadata + validation status strip (hidden during active playback so canvas + bar fit cleanly above the fold) */}
       {!isPlaybackActive && (
-      <div className="flex flex-col gap-4 rounded-[14px] border border-[#e5e5e5] bg-white p-5 lg:flex-row lg:items-center lg:justify-between">
-        <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
-          <div>
-            <label
-              htmlFor="model-name-input"
-              className="block text-[12px] font-medium text-[#737373]"
-            >
-              Business model name
-            </label>
-            <input
-              id="model-name-input"
-              type="text"
-              value={model.name}
-              onChange={(e) =>
-                onChangeModel((prev) => ({ ...prev, name: e.target.value }))
-              }
-              className="mt-1 h-9 w-full rounded-[8px] border border-[#e5e5e5] bg-white px-3 text-[14px] font-medium text-black focus:border-black focus:outline-none"
-            />
+      <div className="bezel-outer-sm">
+        <div className="bezel-inner-sm flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex-1 space-y-2">
+            <div className="max-w-[420px]">
+              <label
+                htmlFor="model-name-input"
+                className="block text-[12px] font-medium text-[#737373]"
+              >
+                Model name
+              </label>
+              <input
+                id="model-name-input"
+                type="text"
+                value={model.name}
+                onChange={(e) =>
+                  onChangeModel((prev) => ({ ...prev, name: e.target.value }))
+                }
+                className="mt-1 h-10 w-full rounded-[10px] border border-[#e5e5e5] bg-white px-3 text-[14px] font-medium text-black focus:border-black focus:outline-none sm:h-9"
+              />
+            </div>
+            <details className="text-[12px] text-[#525252]">
+              <summary className="cursor-pointer select-none font-medium text-[#525252] hover:text-black">
+                Add or edit model notes
+              </summary>
+              <div className="mt-2 max-w-[540px]">
+                <label htmlFor="model-desc-input" className="sr-only">
+                  Model description
+                </label>
+                <input
+                  id="model-desc-input"
+                  type="text"
+                  value={model.description}
+                  onChange={(e) =>
+                    onChangeModel((prev) => ({ ...prev, description: e.target.value }))
+                  }
+                  placeholder="Optional note about what this flow models..."
+                  className="h-9 w-full rounded-[10px] border border-[#e5e5e5] bg-white px-3 text-[13px] text-[#171717] focus:border-black focus:outline-none"
+                />
+              </div>
+            </details>
           </div>
-          <div>
-            <label
-              htmlFor="model-desc-input"
-              className="block text-[12px] font-medium text-[#737373]"
-            >
-              Description
-            </label>
-            <input
-              id="model-desc-input"
-              type="text"
-              value={model.description}
-              onChange={(e) =>
-                onChangeModel((prev) => ({ ...prev, description: e.target.value }))
-              }
-              className="mt-1 h-9 w-full rounded-[8px] border border-[#e5e5e5] bg-white px-3 text-[14px] text-[#171717] focus:border-black focus:outline-none"
-            />
-          </div>
-        </div>
 
-        <div className="flex shrink-0 items-center gap-2 text-[13px] font-medium">
-          {validation.valid ? (
-            <span className="inline-flex items-center gap-1.5 rounded-[8px] bg-[#f5f5f5] px-3 py-2 text-[#0a0a0a]">
-              <CheckCircle2 className="h-4 w-4 text-[#0284c7]" aria-hidden="true" />
-              Valid model
-              {warningCount > 0 ? ` (${warningCount} warning${warningCount === 1 ? '' : 's'})` : ''}
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#fecaca] bg-[#fef2f2] px-3 py-2 text-[#991b1b]">
-              <AlertCircle className="h-4 w-4" aria-hidden="true" />
-              {errorCount} validation error{errorCount === 1 ? '' : 's'}
-            </span>
-          )}
+          <div className="flex shrink-0 items-center gap-2 text-[13px] font-medium">
+            {validation.valid ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#f5f5f5] px-3.5 py-2 text-[#0a0a0a]">
+                <CheckCircle2 className="h-4 w-4 text-[#0284c7]" strokeWidth={1.5} aria-hidden="true" />
+                Ready to test
+                {warningCount > 0 ? ` (${warningCount} note${warningCount === 1 ? '' : 's'})` : ''}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#fecaca] bg-[#fef2f2] px-3.5 py-2 text-[#991b1b]">
+                <AlertCircle className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                {errorCount} fix{errorCount === 1 ? '' : 'es'} needed
+              </span>
+            )}
+          </div>
         </div>
       </div>
       )}
@@ -543,6 +556,9 @@ export function ModelBuilderView({
                 errorComponentIds={errorComponentIds}
                 playback={playbackState}
                 isPlaybackActive={isPlaybackActive}
+                juiceFrame={juiceFrame}
+                playbackSpeed={playbackSpeed}
+                isPlaybackPaused={isPlaybackPaused}
                 onSelectComponent={(id) => {
                   setSelectedId(id);
                   setInspectorTab('component');
@@ -656,18 +672,19 @@ export function ModelBuilderView({
         <aside className="xl:col-span-4">
           <div
             data-tour="builder-inspector"
-            className="sticky top-20 rounded-[14px] border border-[#e5e5e5] bg-white p-5"
+            className="bezel-outer-sm sticky top-20"
           >
+            <div className="bezel-inner-sm p-5">
             <div
               role="tablist"
               aria-label="Model inspector tabs"
-              className="grid h-8 grid-cols-3 rounded-[10px] bg-[#f5f5f5] p-1"
+              className="grid h-10 grid-cols-3 rounded-[10px] bg-[#f5f5f5] p-1 sm:h-8"
             >
               {(
                 [
-                  { id: 'component', label: 'Properties' },
+                  { id: 'component', label: 'Settings' },
                   { id: 'rules', label: 'Rules' },
-                  { id: 'invariants', label: 'Invariants' },
+                  { id: 'invariants', label: 'Checks' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -828,6 +845,7 @@ export function ModelBuilderView({
                 ))}
               </div>
             )}
+            </div>
           </div>
         </aside>
       </div>

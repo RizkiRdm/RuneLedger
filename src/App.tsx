@@ -1,16 +1,19 @@
 /**
- * Root application router between the DESIGN.md Landing Page and local-first Workbench.
- * Zero authentication, zero sign-up/sign-in, zero backend dependency.
+ * Root application router between the standalone Soft Structuralism Landing Page
+ * and the local-first Runledger v3.0 Workbench.
+ * Zero authentication, zero sign-up/sign-in, zero backend required in web preview.
  * Supports `?autostart=1` to open straight into the simulation workspace.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createProjectFromTemplate, type TemplateMetadata } from './domain/templates';
 import type { ProjectRecord } from './domain/types';
 import {
-  loadProjectsFromStorage,
-  saveProjectsToStorage,
-} from './persistence/storage';
+  loadProjectsFromRepository,
+  saveProjectsToRepository,
+  type StorageBackendKind,
+} from './persistence/repository';
+import { loadProjectsFromStorage } from './persistence/storage';
 import { LandingPage } from './components/LandingPage';
 import { DocsModal } from './components/Modals';
 import {
@@ -21,6 +24,7 @@ import {
 } from './components/PWAControls';
 import { WorkspaceShell } from './components/WorkspaceShell';
 import { usePWA } from './pwa/usePWA';
+import { useAppUpdater } from './updates/useAppUpdater';
 
 function initializeState(): {
   projects: ProjectRecord[];
@@ -48,7 +52,9 @@ export default function App() {
   const [initial] = useState(initializeState);
   const [projects, setProjects] = useState<ProjectRecord[]>(initial.projects);
   const [activeProjectId, setActiveProjectId] = useState<string>(initial.activeProjectId);
-  const [storageWarning] = useState<string | undefined>(initial.warning);
+  const [storageBackend, setStorageBackend] = useState<StorageBackendKind>('indexeddb');
+  const [storageHydrated, setStorageHydrated] = useState<boolean>(false);
+  const [storageWarning, setStorageWarning] = useState<string | undefined>(initial.warning);
   const [view, setView] = useState<'landing' | 'workspace'>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
@@ -59,19 +65,68 @@ export default function App() {
     return 'landing';
   });
   const [docsTab, setDocsTab] = useState<'architecture' | 'prd' | 'limits' | null>(null);
-  const pwa = usePWA();
+  const pwa = usePWA({ suppressUpdateNotification: true });
+  const latestStateRef = useRef({ projects, activeProjectId, storageBackend });
+
+  useEffect(() => {
+    latestStateRef.current = { projects, activeProjectId, storageBackend };
+  }, [projects, activeProjectId, storageBackend]);
+
+  // Hydrate from SQLite daemon (if running locally) or IndexedDB (auto-migrating legacy localStorage)
+  useEffect(() => {
+    let active = true;
+    void loadProjectsFromRepository().then((loaded) => {
+      if (!active) return;
+      setStorageBackend(loaded.backend);
+      if (loaded.projects.length > 0) {
+        setProjects(loaded.projects);
+        const validActive = loaded.projects.find((p) => p.id === loaded.activeProjectId);
+        setActiveProjectId(validActive?.id ?? loaded.projects[0].id);
+      }
+      if (loaded.warning) {
+        setStorageWarning(loaded.warning);
+      } else if (loaded.migratedFromLegacy) {
+        setStorageWarning(
+          'Your existing projects were upgraded safely to high-capacity IndexedDB storage.'
+        );
+      }
+      setStorageHydrated(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const flushSaveNow = useCallback(async () => {
+    const snap = latestStateRef.current;
+    return saveProjectsToRepository(snap.storageBackend, snap.projects, snap.activeProjectId);
+  }, []);
+
+  const updater = useAppUpdater({
+    pwaUpdateReady: pwa.needRefresh,
+    onApplyPwaUpdate: pwa.applyPwaUpdate,
+    onFlushPendingSaves: async () => {
+      await flushSaveNow();
+    },
+  });
 
   const activeProject =
     projects.find((p) => p.id === activeProjectId) ?? projects[0];
 
-  // Auto-persist local changes cleanly without overwriting if quota fails
+  // Debounced auto-persist across IndexedDB / SQLite daemon
   useEffect(() => {
-    saveProjectsToStorage(projects, activeProjectId);
-  }, [projects, activeProjectId]);
+    if (!storageHydrated) return;
+    const timer = window.setTimeout(() => {
+      void saveProjectsToRepository(storageBackend, projects, activeProjectId);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [projects, activeProjectId, storageBackend, storageHydrated]);
 
-  const handleSaveAll = useCallback(() => {
-    return saveProjectsToStorage(projects, activeProjectId);
-  }, [projects, activeProjectId]);
+  const handleSaveAll = useCallback(async (): Promise<{ ok: true } | { ok: false; message: string }> => {
+    const res = await saveProjectsToRepository(storageBackend, projects, activeProjectId);
+    if (res.ok) return { ok: true };
+    return { ok: false, message: res.message };
+  }, [projects, activeProjectId, storageBackend]);
 
   const handleCreateProject = useCallback((templateId: TemplateMetadata['id']) => {
     const created = createProjectFromTemplate(templateId);
@@ -136,8 +191,8 @@ export default function App() {
   }, []);
 
   const handleUpdateProject = useCallback(
-    (id: string, updater: (prev: ProjectRecord) => ProjectRecord) => {
-      setProjects((prev) => prev.map((p) => (p.id === id ? updater(p) : p)));
+    (id: string, updaterFn: (prev: ProjectRecord) => ProjectRecord) => {
+      setProjects((prev) => prev.map((p) => (p.id === id ? updaterFn(p) : p)));
     },
     []
   );
@@ -177,7 +232,9 @@ export default function App() {
           key={activeProject.id}
           projects={projects}
           activeProject={activeProject}
+          storageBackend={storageBackend}
           storageWarning={storageWarning}
+          updater={updater}
           onBackToLanding={() => {
             setView('landing');
             window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });

@@ -1,0 +1,12 @@
+---
+title: Anime.js Simulation Playback
+---
+
+When you click **Run**, Runledger executes the deterministic discrete-event engine first, then plays back the immutable event log using **Anime.js v3**:
+
+- **Pooled order spheres** glide along the rendered SVG connector curves (`anime.path()`).
+- **Elastic spawn pops** mark incoming demand.
+- **Floating ticks** (`+$XX`, `Pay fail`, `No stock`) float above active nodes.
+- **Rule break feedback** shakes the offending node and flags the violation immediately.
+
+Use `0.5x`, `1x`, `2x`, or `4x` speed, **Pause/Resume**, or **Skip to Results** anytime. Skipping never changes the final numbers.

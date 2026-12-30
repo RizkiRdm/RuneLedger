@@ -36,13 +36,52 @@ interface ResultsViewProps {
 }
 
 const OUTCOME_FILTERS: Array<{ id: 'all' | EventOutcome; label: string }> = [
-  { id: 'all', label: 'All events' },
-  { id: 'fulfilled', label: 'Fulfilled' },
-  { id: 'rejected', label: 'Rejected' },
+  { id: 'all', label: 'All' },
+  { id: 'fulfilled', label: 'Completed' },
+  { id: 'rejected', label: 'Out of stock' },
   { id: 'payment_failed', label: 'Payment failed' },
-  { id: 'deferred', label: 'Deferred' },
-  { id: 'violation', label: 'Violations' },
+  { id: 'deferred', label: 'Delayed' },
+  { id: 'violation', label: 'Rule breaks' },
 ];
+
+function getOutcomeDisplay(outcome: EventOutcome): {
+  label: string;
+  className: string;
+  Icon: typeof CheckCircle2;
+} {
+  switch (outcome) {
+    case 'violation':
+      return {
+        label: 'Rule break',
+        className: 'bg-[#fef2f2] text-[#991b1b] ring-[#fecaca]',
+        Icon: AlertTriangle,
+      };
+    case 'payment_failed':
+      return {
+        label: 'Payment failed',
+        className: 'bg-[#fffbeb] text-[#92400e] ring-[#fde68a]',
+        Icon: AlertOctagon,
+      };
+    case 'fulfilled':
+      return {
+        label: 'Completed',
+        className: 'bg-[#f0f9ff] text-[#0369a1] ring-[#bae6fd]',
+        Icon: CheckCircle2,
+      };
+    case 'rejected':
+      return {
+        label: 'Out of stock',
+        className: 'bg-[#f5f5f5] text-[#404040] ring-[#e5e5e5]',
+        Icon: XCircle,
+      };
+    default:
+      return {
+        label: outcome.replaceAll('_', ' '),
+        className: 'bg-[#f5f5f5] text-[#525252] ring-[#e5e5e5]',
+        Icon: CheckCircle2,
+      };
+  }
+}
 
 export function ResultsView({
   result,
@@ -102,7 +141,11 @@ export function ResultsView({
       setSelectedEvent(match);
     }
     setTimeout(() => {
-      document.getElementById(`row-${eventId}`)?.scrollIntoView({
+      const mobileCard = document.getElementById(`card-${eventId}`);
+      const desktopRow = document.getElementById(`row-${eventId}`);
+      const target =
+        mobileCard && mobileCard.offsetParent !== null ? mobileCard : desktopRow;
+      target?.scrollIntoView({
         behavior: 'smooth',
         block: 'center',
       });
@@ -186,26 +229,26 @@ export function ResultsView({
 
       {/* Primary KPI Grid (strictly engine-computed, tabular-nums) */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <MetricTile label="Incoming orders" value={String(m.incomingOrders)} />
-        <MetricTile label="Fulfilled orders" value={String(m.fulfilledOrders)} />
+        <MetricTile label="Orders received" value={String(m.incomingOrders)} />
+        <MetricTile label="Completed" value={String(m.fulfilledOrders)} />
         <MetricTile
-          label="Rejected orders"
+          label="Out of stock"
           value={String(m.rejectedOrders)}
-          sub="Business outcome (stock/rule)"
+          sub="Normal stock/rule miss"
         />
         <MetricTile
-          label="Failed payments"
+          label="Payment failed"
           value={String(m.failedPayments)}
           sub={`${m.successfulPayments} succeeded`}
         />
         <MetricTile
-          label="Remaining inventory"
+          label="Stock left"
           value={String(m.remainingInventory)}
           alert={m.remainingInventory < 0}
-          sub={`Min observed: ${m.minInventoryObserved}`}
+          sub={`Lowest point: ${m.minInventoryObserved}`}
         />
         <MetricTile
-          label="Gross revenue"
+          label="Revenue"
           value={formatMoney(m.grossRevenue, a.currency)}
         />
         <MetricTile
@@ -214,51 +257,83 @@ export function ResultsView({
           sub={`Includes ${formatMoney(a.fixedOperatingCost, a.currency)} fixed`}
         />
         <MetricTile
-          label="Net margin"
+          label="Profit"
           value={formatMoney(m.netMargin, a.currency)}
         />
         <MetricTile
-          label="Processed events"
+          label="Steps simulated"
           value={m.processedEventCount.toLocaleString()}
-          sub={`Duration: ${m.durationHours.toFixed(2)} hrs`}
+          sub={`${m.durationHours.toFixed(2)} hrs simulated`}
         />
         <MetricTile
-          label="Invariant violations"
+          label="Rule breaks"
           value={String(m.violationCount)}
           alert={m.violationCount > 0}
           sub={
             m.invariantsEvaluated === 0
-              ? 'No invariants enabled'
+              ? 'No rules enabled'
               : `${m.invariantsEvaluated} checks run`
           }
         />
       </div>
 
-      {/* Invariant Violations (prominently separated from ordinary business outcomes) */}
+      {/* Rule Breaks / Violations (cards on mobile, table on desktop) */}
       {result.violations.length > 0 && (
         <section
-          aria-label="Detected invariant violations"
-          className="rounded-[14px] border border-[#fecaca] bg-[#fef2f2] p-5"
+          aria-label="Detected rule breaks"
+          className="rounded-[20px] border border-[#fecaca] bg-[#fef2f2] p-5"
         >
           <div className="flex items-center gap-2 text-[15px] font-semibold text-[#991b1b]">
-            <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+            <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
             <span>
-              {result.violations.length} Invariant Violation
-              {result.violations.length === 1 ? '' : 's'} Detected
+              {result.violations.length} Rule Break
+              {result.violations.length === 1 ? '' : 's'} Found
             </span>
           </div>
           <p className="mt-1 text-[13px] text-[#991b1b]/90">
-            Unlike rejected orders or failed payments, invariant violations indicate the model entered an invalid state.
+            Unlike normal out-of-stock misses or payment declines, a rule break means your model allowed an impossible state.
           </p>
 
-          <div className="mt-4 overflow-x-auto rounded-[10px] border border-[#fecaca] bg-white">
+          {/* Mobile Card List (< 768px) */}
+          <div className="mt-4 space-y-2.5 md:hidden" data-testid="violations-mobile-cards">
+            {result.violations.slice(0, 15).map((v) => (
+              <div
+                key={v.id}
+                className="rounded-[14px] border border-[#fecaca] bg-white p-4 shadow-xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="font-semibold text-[#991b1b]">{v.invariantName}</div>
+                  <span className="shrink-0 font-mono text-[12px] text-[#737373] tabular-nums">
+                    {formatHourTime(v.timestampHours)}
+                  </span>
+                </div>
+                <div className="mt-2 space-y-1 text-[13px] text-[#171717]">
+                  <div>
+                    <span className="text-[#737373]">Step:</span> {v.componentName}
+                  </div>
+                  <div className="font-mono text-[12px] text-[#991b1b]">{v.observedState}</div>
+                  <div className="text-[12px] text-[#525252]">Expected: {v.expectedCondition}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => jumpToEvent(v.triggerEventId)}
+                  className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-black px-4 text-[13px] font-medium text-[#fafafa] transition-opacity hover:opacity-85"
+                >
+                  Jump to Trigger Event ({v.triggerEventId})
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop Table (>= 768px) */}
+          <div className="mt-4 hidden overflow-x-auto rounded-[12px] border border-[#fecaca] bg-white md:block">
             <table className="w-full min-w-[680px] text-left text-[13px]">
               <thead className="border-b border-[#e5e5e5] bg-[#fafafa] text-[12px] font-medium text-[#737373]">
                 <tr>
                   <th className="px-3 py-2">Rule</th>
                   <th className="px-3 py-2">Time</th>
-                  <th className="px-3 py-2">Component</th>
-                  <th className="px-3 py-2">Observed State</th>
+                  <th className="px-3 py-2">Step</th>
+                  <th className="px-3 py-2">What happened</th>
                   <th className="px-3 py-2">Expected</th>
                   <th className="px-3 py-2 text-right">Trigger Event</th>
                 </tr>
@@ -291,7 +366,7 @@ export function ResultsView({
           </div>
           {result.violations.length > 15 && (
             <p className="mt-2 text-[12px] text-[#991b1b]">
-              Showing first 15 of {result.violations.length} violations.
+              Showing first 15 of {result.violations.length} rule breaks.
             </p>
           )}
         </section>
@@ -410,140 +485,219 @@ export function ResultsView({
         </div>
       )}
 
-      {/* Event History Table */}
-      <div className="rounded-[14px] border border-[#e5e5e5] bg-white p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="text-[15px] font-medium text-black">
-              Ordered Event History ({filteredEvents.length} of {result.events.length} recorded)
-            </h3>
-            <p className="text-[13px] text-[#737373]">
-              Ordered strictly by simulated time, event priority, and sequence number.
-            </p>
+      {/* Order Log / Event History (Mobile Cards < 768px, Desktop Table >= 768px) */}
+      <div className="bezel-outer-sm">
+        <div className="bezel-inner-sm p-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="text-[15px] font-semibold text-black">
+                Order Log ({filteredEvents.length} of {result.events.length})
+              </h3>
+              <p className="text-[13px] text-[#737373]">
+                Every simulated step in exact time and priority order. Tap an entry to inspect details.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onExportEventsCsv(result)}
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#e5e5e5] bg-white px-4 text-[12px] font-medium text-[#171717] hover:bg-[#f5f5f5] sm:min-h-0 sm:h-8"
+            >
+              <Download className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              Export CSV
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => onExportEventsCsv(result)}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-[#e5e5e5] bg-white px-3 text-[12px] font-medium text-[#171717] hover:bg-[#f5f5f5]"
+
+          <div className="mt-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap gap-1 rounded-[12px] bg-[#f5f5f5] p-1">
+              {OUTCOME_FILTERS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setOutcomeFilter(f.id)}
+                  className={`min-h-[36px] rounded-[8px] px-2.5 text-[12px] font-medium transition-colors sm:min-h-0 sm:py-1 ${
+                    outcomeFilter === f.id
+                      ? 'bg-white text-black shadow-xs'
+                      : 'text-[#737373] hover:text-black'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full lg:w-64">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#737373]"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                aria-label="Search order log"
+                placeholder="Search order ID or step..."
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="h-10 w-full rounded-full border border-[#e5e5e5] bg-white pl-9 pr-3 text-[13px] text-black focus:border-black focus:outline-none sm:h-8"
+              />
+            </div>
+          </div>
+
+          {/* Mobile Stacked Card List (< 768px) — replaces cramped horizontal table */}
+          <div
+            className="mt-4 space-y-2.5 md:hidden"
+            data-testid="event-history-mobile-cards"
           >
-            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            Export CSV
-          </button>
-        </div>
-
-        <div className="mt-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap gap-1 rounded-[10px] bg-[#f5f5f5] p-1">
-            {OUTCOME_FILTERS.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setOutcomeFilter(f.id)}
-                className={`rounded-[6px] px-2.5 py-1 text-[12px] font-medium transition-colors ${
-                  outcomeFilter === f.id
-                    ? 'bg-white text-black shadow-xs'
-                    : 'text-[#737373] hover:text-black'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="relative w-full lg:w-64">
-            <Search
-              className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[#737373]"
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              aria-label="Search event history"
-              placeholder="Search order ID or event..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="h-8 w-full rounded-[8px] border border-[#e5e5e5] bg-white pl-8 pr-3 text-[13px] text-black focus:border-black focus:outline-none"
-            />
-          </div>
-        </div>
-
-        <div className="mt-4 max-h-[380px] overflow-auto rounded-[10px] border border-[#e5e5e5]">
-          <table className="w-full min-w-[760px] text-left text-[12px]">
-            <thead className="sticky top-0 border-b border-[#e5e5e5] bg-[#fafafa] text-[#737373]">
-              <tr>
-                <th className="px-3 py-2 font-medium">Seq / ID</th>
-                <th className="px-3 py-2 font-medium">Time</th>
-                <th className="px-3 py-2 font-medium">Component</th>
-                <th className="px-3 py-2 font-medium">Outcome</th>
-                <th className="px-3 py-2 font-medium">Summary</th>
-                <th className="px-3 py-2 text-right font-medium">Stock</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#e5e5e5]">
-              {filteredEvents.slice(0, 250).map((ev) => {
-                const isHl = ev.eventId === highlightedEventId || ev.eventId === selectedEvent?.eventId;
+            {filteredEvents.length === 0 ? (
+              <div className="rounded-[12px] border border-[#e5e5e5] bg-[#fafafa] p-6 text-center text-[13px] text-[#737373]">
+                No log entries match your current filter.
+              </div>
+            ) : (
+              filteredEvents.slice(0, 80).map((ev) => {
+                const isHl =
+                  ev.eventId === highlightedEventId || ev.eventId === selectedEvent?.eventId;
+                const badge = getOutcomeDisplay(ev.outcome);
+                const BadgeIcon = badge.Icon;
                 return (
-                  <tr
+                  <button
                     key={ev.eventId}
-                    id={`row-${ev.eventId}`}
-                    onClick={() => setSelectedEvent(ev)}
-                    className={`cursor-pointer transition-colors ${
+                    id={`card-${ev.eventId}`}
+                    type="button"
+                    aria-expanded={isHl}
+                    onClick={() => setSelectedEvent(selectedEvent?.eventId === ev.eventId ? null : ev)}
+                    className={`w-full rounded-[14px] border p-3.5 text-left transition-colors ${
                       isHl
-                        ? 'bg-[#fef2f2]'
-                        : 'hover:bg-[#fafafa]'
+                        ? 'border-black bg-[#fafafa]'
+                        : 'border-black/[0.06] bg-white hover:bg-[#fafafa]'
                     }`}
                   >
-                    <td className="px-3 py-2 font-mono text-[#171717] tabular-nums">
-                      #{ev.sequence} · {ev.eventId}
-                    </td>
-                    <td className="px-3 py-2 font-mono text-[#737373] tabular-nums">
-                      {formatHourTime(ev.timestampHours)}
-                    </td>
-                    <td className="px-3 py-2 text-[#171717]">{ev.componentName}</td>
-                    <td className="px-3 py-2">
-                      <span
-                        className={`font-medium ${
-                          ev.outcome === 'violation'
-                            ? 'text-[#dc2626]'
-                            : ev.outcome === 'payment_failed'
-                            ? 'text-[#b45309]'
-                            : ev.outcome === 'fulfilled'
-                            ? 'text-[#0284c7]'
-                            : 'text-[#737373]'
-                        }`}
-                      >
-                        {ev.outcome.replaceAll('_', ' ')}
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-mono text-[12px] font-medium text-[#171717] tabular-nums">
+                        #{ev.sequence} · {ev.eventId}
                       </span>
-                    </td>
-                    <td className="px-3 py-2 text-[#171717]">{ev.summary}</td>
-                    <td className="px-3 py-2 text-right font-mono tabular-nums text-[#171717]">
-                      {ev.inventoryAfter ?? '—'}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                      <span className="shrink-0 font-mono text-[12px] text-[#737373] tabular-nums">
+                        {formatHourTime(ev.timestampHours)}
+                      </span>
+                    </div>
 
-        {selectedEvent && (
-          <div className="mt-4 rounded-[10px] border border-[#e5e5e5] bg-[#fafafa] p-4 text-[12px]">
-            <div className="flex items-center justify-between">
-              <div className="font-mono font-medium text-black">
-                {selectedEvent.eventId} · {selectedEvent.eventType} (priority {selectedEvent.priority})
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedEvent(null)}
-                className="text-[#737373] hover:text-black"
-              >
-                Close detail
-              </button>
-            </div>
-            <p className="mt-1 text-[#171717]">{selectedEvent.summary}</p>
-            <pre className="mt-2 overflow-x-auto rounded-[6px] border border-[#e5e5e5] bg-white p-2.5 font-mono text-[11px] text-[#171717]">
-              {JSON.stringify(selectedEvent.details, null, 2)}
-            </pre>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${badge.className}`}
+                      >
+                        <BadgeIcon className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                        {badge.label}
+                      </span>
+                      <span className="text-[12px] font-medium text-[#525252]">
+                        {ev.componentName}
+                      </span>
+                    </div>
+
+                    <p className="mt-2 text-[13px] leading-snug text-[#171717]">
+                      {ev.summary}
+                    </p>
+
+                    <div className="mt-2 flex items-center justify-between border-t border-[#f0f0f0] pt-2 text-[12px] text-[#737373] tabular-nums">
+                      <span>
+                        Stock left:{' '}
+                        <strong className="font-mono font-medium text-black">
+                          {ev.inventoryAfter ?? '—'}
+                        </strong>
+                      </span>
+                      <span className="font-medium text-black">
+                        {isHl ? 'Hide detail' : 'Tap for detail'}
+                      </span>
+                    </div>
+
+                    {isHl && (
+                      <pre className="mt-2.5 overflow-x-auto rounded-[8px] border border-[#e5e5e5] bg-white p-2.5 font-mono text-[11px] text-[#171717]">
+                        {JSON.stringify(ev.details, null, 2)}
+                      </pre>
+                    )}
+                  </button>
+                );
+              })
+            )}
+            {filteredEvents.length > 80 && (
+              <p className="pt-1 text-center text-[12px] text-[#737373]">
+                Showing first 80 of {filteredEvents.length} entries on mobile. Export CSV for the full log.
+              </p>
+            )}
           </div>
-        )}
+
+          {/* Desktop Table (>= 768px) */}
+          <div className="mt-4 hidden max-h-[380px] overflow-auto rounded-[12px] border border-[#e5e5e5] md:block">
+            <table className="w-full min-w-[760px] text-left text-[12px]">
+              <thead className="sticky top-0 border-b border-[#e5e5e5] bg-[#fafafa] text-[#737373]">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Seq / ID</th>
+                  <th className="px-3 py-2 font-medium">Time</th>
+                  <th className="px-3 py-2 font-medium">Step</th>
+                  <th className="px-3 py-2 font-medium">Outcome</th>
+                  <th className="px-3 py-2 font-medium">Summary</th>
+                  <th className="px-3 py-2 text-right font-medium">Stock left</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#e5e5e5]">
+                {filteredEvents.slice(0, 250).map((ev) => {
+                  const isHl =
+                    ev.eventId === highlightedEventId || ev.eventId === selectedEvent?.eventId;
+                  const badge = getOutcomeDisplay(ev.outcome);
+                  const BadgeIcon = badge.Icon;
+                  return (
+                    <tr
+                      key={ev.eventId}
+                      id={`row-${ev.eventId}`}
+                      onClick={() => setSelectedEvent(ev)}
+                      className={`cursor-pointer transition-colors ${
+                        isHl ? 'bg-[#fef2f2]' : 'hover:bg-[#fafafa]'
+                      }`}
+                    >
+                      <td className="px-3 py-2 font-mono text-[#171717] tabular-nums">
+                        #{ev.sequence} · {ev.eventId}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-[#737373] tabular-nums">
+                        {formatHourTime(ev.timestampHours)}
+                      </td>
+                      <td className="px-3 py-2 text-[#171717]">{ev.componentName}</td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${badge.className}`}
+                        >
+                          <BadgeIcon className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                          {badge.label}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 text-[#171717]">{ev.summary}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-[#171717]">
+                        {ev.inventoryAfter ?? '—'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {selectedEvent && (
+            <div className="mt-4 hidden rounded-[12px] border border-[#e5e5e5] bg-[#fafafa] p-4 text-[12px] md:block">
+              <div className="flex items-center justify-between">
+                <div className="font-mono font-medium text-black">
+                  {selectedEvent.eventId} · {selectedEvent.eventType} (priority {selectedEvent.priority})
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedEvent(null)}
+                  className="text-[#737373] hover:text-black"
+                >
+                  Close detail
+                </button>
+              </div>
+              <p className="mt-1 text-[#171717]">{selectedEvent.summary}</p>
+              <pre className="mt-2 overflow-x-auto rounded-[6px] border border-[#e5e5e5] bg-white p-2.5 font-mono text-[11px] text-[#171717]">
+                {JSON.stringify(selectedEvent.details, null, 2)}
+              </pre>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
