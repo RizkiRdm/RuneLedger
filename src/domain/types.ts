@@ -40,6 +40,8 @@ export interface InventoryConfig {
   restockThreshold: number;
   restockQuantity: number;
   enableAutoRestock: boolean;
+  restockLeadTimeHours?: number;
+  restockCostPerBatch?: number;
 }
 
 export interface ProcessorConfig {
@@ -53,12 +55,17 @@ export interface PaymentConfig {
   failureProbability: number;
   processingFee: number;
   retryOnFailure: boolean;
+  maxPaymentRetries?: number;
+  retryDelayHours?: number;
 }
 
 export interface LedgerConfig {
   fixedOperatingCost: number;
   currency: 'USD' | 'EUR' | 'GBP';
   rejectedOrderPenalty: number;
+  refundProbability?: number;
+  restockOnReturn?: boolean;
+  refundWindowHours?: number;
 }
 
 export type ComponentConfigMap = {
@@ -124,6 +131,15 @@ export interface ScenarioOverrides {
   allowOversell?: boolean;
   enforceHardCapacity?: boolean;
   arrivalPattern?: DemandSourceConfig['arrivalPattern'];
+  enableAutoRestock?: boolean;
+  restockThreshold?: number;
+  restockQuantity?: number;
+  restockLeadTimeHours?: number;
+  restockCostPerBatch?: number;
+  retryOnFailure?: boolean;
+  maxPaymentRetries?: number;
+  refundProbability?: number;
+  restockOnReturn?: boolean;
 }
 
 export interface ScenarioConfig {
@@ -194,8 +210,11 @@ export type SimulationEventType =
   | 'ORDER_PROCESS_START'
   | 'ORDER_PROCESS_COMPLETE'
   | 'PAYMENT_EVALUATED'
+  | 'PAYMENT_RETRY_SCHEDULED'
   | 'INVENTORY_UPDATED'
+  | 'RESTOCK_ORDERED'
   | 'INVENTORY_RESTOCKED'
+  | 'ORDER_REFUNDED'
   | 'HOUR_CLOSED'
   | 'RULE_EVALUATED';
 
@@ -274,6 +293,11 @@ export interface SimulationMetrics {
   deferredOrders: number;
   successfulPayments: number;
   failedPayments: number;
+  retriedPayments?: number;
+  recoveredPayments?: number;
+  refundedOrders?: number;
+  refundedAmount?: number;
+  restockOrdersPlaced?: number;
   startingInventory: number;
   remainingInventory: number;
   minInventoryObserved: number;
@@ -306,6 +330,15 @@ export interface AssumptionsSnapshot {
   allowOversell: boolean;
   enforceHardCapacity: boolean;
   arrivalPattern?: DemandSourceConfig['arrivalPattern'];
+  enableAutoRestock?: boolean;
+  restockThreshold?: number;
+  restockQuantity?: number;
+  restockLeadTimeHours?: number;
+  restockCostPerBatch?: number;
+  retryOnFailure?: boolean;
+  maxPaymentRetries?: number;
+  refundProbability?: number;
+  restockOnReturn?: boolean;
   currency: 'USD' | 'EUR' | 'GBP';
   maxEvents: number;
   maxTimeHours: number;

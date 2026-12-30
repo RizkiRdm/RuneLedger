@@ -1,5 +1,5 @@
 {
-  "version": "3.0.0",
+  "version": "3.1.0",
   "publishedAt": "2026-12-30T00:00:00Z",
-  "notes": "Runledger v3.0: mobile card views, IndexedDB/SQLite hybrid storage, Anime.js v3 playback, Soft Structuralism redesign, guided 4-step UX, one-click updates, Tauri v2 scaffold, .sh runner, and Docusaurus v3 docs."
+  "notes": "Runledger v3.1: game-style Play Board with live Health Score, auto-restock lead times, payment retries, refunds, 3 new templates, stock/capacity sweep chart, 3-5 auto-run compare matrix, executive HTML/PDF/Markdown reports, plain-English Order Log, Windows .exe & Linux .deb CI/CD releases, and 1-line GitHub installer."
 }

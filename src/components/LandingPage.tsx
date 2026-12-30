@@ -4,7 +4,7 @@
  * no fake pricing or testimonials. Compact preview uses live deterministic engine math.
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
@@ -16,7 +16,8 @@ import {
   Copy,
   Database,
   Download,
-  GitBranch,
+  ExternalLink,
+  Gamepad2,
   Play,
   RefreshCw,
   SlidersHorizontal,
@@ -25,7 +26,16 @@ import {
 } from 'lucide-react';
 import { createProjectFromTemplate, type TemplateMetadata } from '../domain/templates';
 import { runSimulation } from '../engine/simulator';
-import { APP_VERSION } from '../updates/version';
+import {
+  APP_VERSION,
+  buildDesktopDownloadLinks,
+  DEFAULT_UPDATE_MANIFEST_URL,
+  GITHUB_RELEASES_PAGE_URL,
+  isConfiguredRepo,
+  ONE_LINE_INSTALL_CMD,
+  parseReleaseManifest,
+  type ReleaseManifest,
+} from '../updates/version';
 import { formatMoney } from '../utils/format';
 import { HourlyOrdersBarChart } from './Charts';
 import {
@@ -105,7 +115,7 @@ const FAQ_ITEMS = [
   },
 ];
 
-const INSTALL_CMD = 'bash scripts/install.sh && runledger start';
+const INSTALL_CMD = ONE_LINE_INSTALL_CMD;
 
 const MINI_PIPELINE = ['Demand', 'Stock', 'Speed', 'Payment', 'Ledger'];
 
@@ -118,6 +128,36 @@ export function LandingPage({
 }: LandingPageProps) {
   const prefersReduced = useReducedMotion();
   const [heroStock, setHeroStock] = useState<number>(20);
+  const [releaseInfo, setReleaseInfo] = useState<ReleaseManifest | null>(null);
+
+  useEffect(() => {
+    if (!isConfiguredRepo()) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 3000);
+    fetch(DEFAULT_UPDATE_MANIFEST_URL, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: unknown) => {
+        const parsed = parseReleaseManifest(json);
+        if (parsed) setReleaseInfo(parsed);
+      })
+      .catch(() => {
+        // Offline or release feed not yet published; stay quiet with zero console noise.
+      })
+      .finally(() => window.clearTimeout(timer));
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, []);
+
+  const releaseVersion = releaseInfo?.version ?? APP_VERSION;
+  const fallbackDownloads = buildDesktopDownloadLinks(undefined, releaseVersion);
+  const windowsExeUrl = releaseInfo?.windowsExeUrl ?? fallbackDownloads.windowsExeUrl;
+  const linuxDebUrl = releaseInfo?.linuxDebUrl ?? fallbackDownloads.linuxDebUrl;
+  const repoConfigured = isConfiguredRepo();
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
@@ -445,14 +485,14 @@ export function LandingPage({
                 <DoubleBezelCard className="h-full" innerClassName="flex flex-col justify-between p-6 sm:p-7">
                   <div>
                     <div className="flex items-center gap-2 text-[13px] font-medium text-[#737373]">
-                      <GitBranch className="h-4 w-4 text-black" strokeWidth={1.5} aria-hidden="true" />
-                      Guided 4-step workflow
+                      <Gamepad2 className="h-4 w-4 text-black" strokeWidth={1.5} aria-hidden="true" />
+                      Game-inspired Play Board
                     </div>
                     <h3 className="mt-2.5 text-[21px] font-semibold tracking-tight text-black">
-                      Build, Test, Results, and Compare—with one next step
+                      Spot bottlenecks in 3 seconds, not spreadsheets
                     </h3>
                     <p className="mt-2 max-w-[520px] text-[14px] leading-6 text-[#525252]">
-                      Progressive disclosure hides technical fields like random seeds and event limits until you open Advanced options, while Undo toasts keep edits effortless.
+                      Tap any station to tweak sliders with an instant profit sparkline, toggle X-Ray Stats overlays, press Play Day, and get a Health Score with one-click fixes.
                     </p>
                   </div>
                   <div className="mt-6 flex flex-wrap gap-2">
@@ -700,10 +740,10 @@ export function LandingPage({
                   <div>
                     <Terminal className="h-5 w-5 text-black" strokeWidth={1.5} aria-hidden="true" />
                     <h3 className="mt-3 text-[19px] font-semibold text-black">
-                      Background Runner (.sh)
+                      One-Line Terminal Runner
                     </h3>
                     <p className="mt-2 text-[14px] leading-6 text-[#525252]">
-                      Runs quietly on <span className="font-mono text-[12px]">127.0.0.1</span> with a local Control Panel (<span className="font-mono text-[12px]">/panel</span>) to Open, Update, or Stop—plus SQLite storage.
+                      No <span className="font-mono text-[12px]">git clone</span> needed. Downloads the latest GitHub Release bundle directly, runs quietly on <span className="font-mono text-[12px]">127.0.0.1</span>, and opens the local Control Panel (<span className="font-mono text-[12px]">/panel</span>).
                     </p>
                   </div>
                   <div className="mt-5 flex items-center justify-between gap-2 rounded-[12px] bg-[#fafafa] px-3 py-2.5 ring-1 ring-black/[0.06]">
@@ -721,22 +761,49 @@ export function LandingPage({
                       )}
                     </button>
                   </div>
+                  <p className="mt-2 text-[11px] text-[#737373]">
+                    {repoConfigured
+                      ? `Installs latest Runledger v${releaseVersion} from GitHub.`
+                      : 'Replace OWNER/REPO with your GitHub repository slug after publishing.'}
+                  </p>
                 </DoubleBezelCard>
               </RevealOnScroll>
 
               <RevealOnScroll delayMs={120}>
                 <DoubleBezelCard className="h-full" innerClassName="flex flex-col justify-between p-6">
                   <div>
-                    <Database className="h-5 w-5 text-black" strokeWidth={1.5} aria-hidden="true" />
+                    <div className="flex items-center justify-between gap-2">
+                      <Database className="h-5 w-5 text-black" strokeWidth={1.5} aria-hidden="true" />
+                      <span className="rounded-full bg-[#f5f5f5] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#525252] tabular-nums">
+                        v{releaseVersion}
+                      </span>
+                    </div>
                     <h3 className="mt-3 text-[19px] font-semibold text-black">
                       Desktop App (Tauri v2)
                     </h3>
                     <p className="mt-2 text-[14px] leading-6 text-[#525252]">
-                      Full <span className="font-mono text-[12px]">src-tauri/</span> scaffold with system tray hide-to-background, SQLite plugin, and signed GitHub Releases updater. Build locally via <span className="font-mono text-[12px]">cargo tauri build</span>.
+                      Auto-built by GitHub Actions with system tray background mode, local SQLite database, and signed one-click updates.
                     </p>
                   </div>
-                  <div className="mt-5 rounded-[12px] bg-[#fafafa] px-3.5 py-2.5 text-[12px] text-[#525252]">
-                    Note: native Rust installers must be compiled on macOS, Windows, or Linux (or via GitHub Actions).
+                  <div className="mt-5 flex flex-col gap-2">
+                    <a
+                      href={repoConfigured ? windowsExeUrl : GITHUB_RELEASES_PAGE_URL}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-[42px] w-full items-center justify-between rounded-full bg-black px-4 text-[13px] font-medium text-[#fafafa] transition-opacity hover:opacity-90"
+                    >
+                      <span>Download for Windows (.exe)</span>
+                      <Download className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    </a>
+                    <a
+                      href={repoConfigured ? linuxDebUrl : GITHUB_RELEASES_PAGE_URL}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-[42px] w-full items-center justify-between rounded-full bg-white px-4 text-[13px] font-medium text-black ring-1 ring-black/10 transition-colors hover:bg-[#f5f5f5]"
+                    >
+                      <span>Download for Linux (.deb)</span>
+                      <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                    </a>
                   </div>
                 </DoubleBezelCard>
               </RevealOnScroll>

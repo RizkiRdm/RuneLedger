@@ -1,21 +1,24 @@
 /**
- * Main local-first Simulation Workbench Shell.
- * No sign-up, no sign-in, no account menus, no LLM widgets.
+ * Runledger v3.1 — Distraction-Free Game-Inspired Simulation Workbench Shell.
+ * - Three calm top modes: Play Board (default) · Compare (3+ auto-run) · Log & Reports
+ * - Pro Diagram drawer preserves full React Flow visual builder & Anime.js live playback
+ * - Zero footer meta-clutter inside the active workspace
+ * - Zero accounts, zero sign-up/sign-in, zero cloud sync
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  ArrowRight,
-  Check,
-  Database,
+  Columns3,
+  FileBarChart2,
   FolderOpen,
-  HelpCircle,
+  Gamepad2,
   Play,
   RefreshCw,
   Save,
   Undo2,
   Upload,
+  X,
 } from 'lucide-react';
 import type { FlowPlaybackVisualState } from '../domain/flowAdapter';
 import type { TemplateMetadata } from '../domain/templates';
@@ -24,7 +27,6 @@ import type {
   ProjectRecord,
   ScenarioConfig,
   SimulationResult,
-  SimulationStatus,
 } from '../domain/types';
 import { validateModel } from '../domain/validation';
 import {
@@ -33,39 +35,30 @@ import {
   type PlaybackSpeed,
   type PlaybackTimeline,
 } from '../engine/playback';
+import { runSimulation } from '../engine/simulator';
+import type { SweepResult } from '../engine/sweeps';
 import {
   compileTokenJuiceTimeline,
   type CompiledJuiceFrame,
 } from '../engine/tokenJourneys';
-import {
-  createSimulationSession,
-  runBatchExperiment,
-  runSimulation,
-  type SimulationSession,
-} from '../engine/simulator';
 import { csvEventHistoryExportAdapter } from '../integrations/boundary';
-import {
-  hasSeenOnboardingTour,
-  markOnboardingTourSeen,
-  ONBOARDING_TOUR_STEPS,
-} from '../onboarding/tourSteps';
 import {
   getStorageDisplayLabel,
   type StorageBackendKind,
 } from '../persistence/repository';
+import type { ExecutiveReportData } from '../reports/reportGenerator';
 import type { AppUpdateState } from '../updates/useAppUpdater';
 import { downloadTextFile } from '../utils/format';
 import { CompareView } from './CompareView';
+import { ExecutiveReportModal } from './ExecutiveReportModal';
 import { ImportExportModal, ProjectsModal } from './Modals';
 import { ModelBuilderView } from './ModelBuilderView';
-import { OnboardingTour } from './OnboardingTour';
-import { IslandButton } from './primitives';
+import { PlayBoardView } from './PlayBoardView';
 import { ResultsView } from './ResultsView';
-import { ScenarioRunView } from './ScenarioRunView';
 import { SimulationPlaybackBar } from './SimulationPlaybackBar';
 import { UpdateBanner } from './UpdateBanner';
 
-type WorkspaceTab = 'builder' | 'scenario' | 'results' | 'compare';
+type WorkspaceMode = 'play' | 'compare' | 'log';
 
 interface WorkspaceShellProps {
   projects: ProjectRecord[];
@@ -93,7 +86,6 @@ export function WorkspaceShell({
   storageWarning,
   updater,
   onBackToLanding,
-  onOpenDocs,
   onSelectProject,
   onCreateProject,
   onDuplicateProject,
@@ -104,12 +96,14 @@ export function WorkspaceShell({
   installButton,
   installBanner,
 }: WorkspaceShellProps) {
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('scenario');
+  const [activeMode, setActiveMode] = useState<WorkspaceMode>('play');
+  const [showProDrawer, setShowProDrawer] = useState(false);
   const [activeScenarioId, setActiveScenarioId] = useState<string>(
     activeProject.model.scenarios[0]?.id ?? ''
   );
   const [showProjectsModal, setShowProjectsModal] = useState(false);
   const [showImportExportModal, setShowImportExportModal] = useState(false);
+  const [reportModalData, setReportModalData] = useState<ExecutiveReportData | null>(null);
   const [toast, setToast] = useState<{
     kind: 'ok' | 'error';
     text: string;
@@ -118,32 +112,13 @@ export function WorkspaceShell({
   const [undoStack, setUndoStack] = useState<BusinessModel[]>([]);
   const [redoStack, setRedoStack] = useState<BusinessModel[]>([]);
 
-  // Live node-by-node simulation animation state (Anime.js v3 game-feel overlay)
+  // Live Anime.js node-by-node simulation playback state
   const [playbackTimeline, setPlaybackTimeline] = useState<PlaybackTimeline | null>(null);
   const [juiceFrames, setJuiceFrames] = useState<CompiledJuiceFrame[]>([]);
   const [playbackFrameIdx, setPlaybackFrameIdx] = useState<number>(0);
   const [playbackPaused, setPlaybackPaused] = useState<boolean>(false);
   const [playbackSpeed, setPlaybackSpeed] = useState<PlaybackSpeed>(1);
   const lastFinishedResultRef = useRef<SimulationResult | null>(null);
-
-  // First-time spotlight onboarding tour state
-  const [tourOpen, setTourOpen] = useState<boolean>(false);
-  const [tourStepIdx, setTourStepIdx] = useState<number>(0);
-
-  const sessionRef = useRef<SimulationSession | null>(null);
-  const [sessionStatus, setSessionStatus] = useState<SimulationStatus>('idle');
-  const [liveProgress, setLiveProgress] = useState<{
-    processedEvents: number;
-    queuedEvents: number;
-    currentTimeHours: number;
-  } | null>(null);
-
-  useEffect(() => {
-    if (!hasSeenOnboardingTour()) {
-      const t = window.setTimeout(() => setTourOpen(true), 250);
-      return () => window.clearTimeout(t);
-    }
-  }, []);
 
   const notify = useCallback(
     (kind: 'ok' | 'error', text: string, undoAction?: () => void) => {
@@ -155,30 +130,36 @@ export function WorkspaceShell({
     []
   );
 
-  const finishPlaybackToResults = useCallback(
-    (skipped: boolean) => {
+  const finishPlayback = useCallback(
+    (skipped: boolean, goToLog = false) => {
       const res = lastFinishedResultRef.current;
       setPlaybackTimeline(null);
       setJuiceFrames([]);
       setPlaybackFrameIdx(0);
       setPlaybackPaused(false);
-      setActiveTab('results');
+      if (goToLog) {
+        setShowProDrawer(false);
+        setActiveMode('log');
+      } else {
+        setShowProDrawer(false);
+        setActiveMode('play');
+      }
       if (res) {
         if (res.status === 'failed') {
           notify('error', res.stopReason ?? 'Validation failed before running.');
         } else if (res.violations.length > 0) {
-          notify('error', `Simulation finished with ${res.violations.length} invariant violation(s).`);
-        } else if (!skipped) {
-          notify('ok', `Simulation completed: ${res.metrics.fulfilledOrders} fulfilled, 0 violations.`);
+          notify('error', `Found ${res.violations.length} rule break(s) — check the red station.`);
+        } else if (skipped) {
+          notify('ok', `Instant result: ${res.metrics.fulfilledOrders} served.`);
         } else {
-          notify('ok', `Skipped to results: ${res.metrics.fulfilledOrders} fulfilled.`);
+          notify('ok', `Day finished: ${res.metrics.fulfilledOrders} served, 0 rule breaks.`);
         }
       }
     },
     [notify]
   );
 
-  // Continuous playback stepper: runs until last frame finishes or user clicks Skip
+  // Continuous playback stepper while playing
   useEffect(() => {
     if (!playbackTimeline || playbackPaused) return;
     const total = playbackTimeline.frames.length;
@@ -186,7 +167,7 @@ export function WorkspaceShell({
 
     if (playbackFrameIdx >= total - 1) {
       const dwell = window.setTimeout(() => {
-        finishPlaybackToResults(false);
+        finishPlayback(false, false);
       }, 650);
       return () => window.clearTimeout(dwell);
     }
@@ -195,12 +176,13 @@ export function WorkspaceShell({
     const timer = window.setTimeout(() => {
       setPlaybackFrameIdx((idx) => Math.min(total - 1, idx + 1));
     }, intervalMs);
-
     return () => window.clearTimeout(timer);
-  }, [playbackTimeline, playbackFrameIdx, playbackPaused, playbackSpeed, finishPlaybackToResults]);
+  }, [playbackTimeline, playbackFrameIdx, playbackPaused, playbackSpeed, finishPlayback]);
 
   const currentPlaybackFrame =
-    playbackTimeline?.frames[Math.min(playbackFrameIdx, Math.max(0, playbackTimeline.frames.length - 1))] ?? null;
+    playbackTimeline?.frames[
+      Math.min(playbackFrameIdx, Math.max(0, playbackTimeline.frames.length - 1))
+    ] ?? null;
 
   const currentJuiceFrame: CompiledJuiceFrame | null =
     juiceFrames[Math.min(playbackFrameIdx, Math.max(0, juiceFrames.length - 1))] ?? null;
@@ -276,7 +258,7 @@ export function WorkspaceShell({
       updatedAt: new Date().toISOString(),
       model: previous,
     }));
-    notify('ok', 'Undid last model change.');
+    notify('ok', 'Undid last change.');
   };
 
   const handleRedoModel = () => {
@@ -291,96 +273,111 @@ export function WorkspaceShell({
       updatedAt: new Date().toISOString(),
       model: next,
     }));
-    notify('ok', 'Redid model change.');
+    notify('ok', 'Redid change.');
   };
 
   const handleUpdateScenario = (
     scenarioId: string,
     updater: (prev: ScenarioConfig) => ScenarioConfig
   ) => {
-    handleChangeModel((m) => ({
-      ...m,
-      scenarios: m.scenarios.map((s) => (s.id === scenarioId ? updater(s) : s)),
-    }));
+    handleChangeModel(
+      (m) => ({
+        ...m,
+        scenarios: m.scenarios.map((s) => (s.id === scenarioId ? updater(s) : s)),
+      }),
+      { recordHistory: false }
+    );
   };
 
-  const handleDuplicateScenario = (scenarioId: string) => {
-    const source = activeProject.model.scenarios.find((s) => s.id === scenarioId);
-    if (!source) return;
+  const handleSaveSnapshot = () => {
+    if (!activeScenario) return;
     const now = new Date().toISOString();
     const copyId = `scen-${Date.now().toString(36)}`;
-    const duplicate: ScenarioConfig = {
-      ...structuredClone(source),
+    const snapshot: ScenarioConfig = {
+      ...structuredClone(activeScenario),
       id: copyId,
-      name: `${source.name} (Copy)`,
+      name: `${activeScenario.name.replace(/ \(Copy.*\)$/, '')} (Copy)`,
       createdAt: now,
       updatedAt: now,
     };
-    handleChangeModel((m) => ({
-      ...m,
-      scenarios: [...m.scenarios, duplicate],
+    const res = runSimulation(activeProject.model, snapshot);
+    onUpdateProject(activeProject.id, (prev) => ({
+      ...prev,
+      updatedAt: now,
+      model: {
+        ...prev.model,
+        scenarios: [...prev.model.scenarios, snapshot],
+      },
+      runsByScenario: {
+        ...prev.runsByScenario,
+        [copyId]: [res],
+      },
     }));
     setActiveScenarioId(copyId);
-    notify('ok', `Duplicated "${source.name}". Original remains unchanged.`);
+    notify('ok', `Saved snapshot "${snapshot.name}".`);
   };
 
-  const handleDeleteScenario = (scenarioId: string) => {
-    if (activeProject.model.scenarios.length <= 1) return;
-    const removed = activeProject.model.scenarios.find((s) => s.id === scenarioId);
+  const handleCreateScenarioWithOverrides = (
+    name: string,
+    overrides: Partial<ScenarioConfig['overrides']>
+  ) => {
+    if (!activeScenario) return;
+    const now = new Date().toISOString();
     const prevSnapshot = structuredClone(activeProject.model);
-    const remaining = activeProject.model.scenarios.filter((s) => s.id !== scenarioId);
-    handleChangeModel((m) => ({
-      ...m,
-      scenarios: remaining,
+    const newId = `scen-${Date.now().toString(36)}`;
+    const nextScenario: ScenarioConfig = {
+      ...structuredClone(activeScenario),
+      id: newId,
+      name,
+      overrides: {
+        ...activeScenario.overrides,
+        ...overrides,
+      },
+      createdAt: now,
+      updatedAt: now,
+    };
+    const res = runSimulation(activeProject.model, nextScenario);
+    onUpdateProject(activeProject.id, (prev) => ({
+      ...prev,
+      updatedAt: now,
+      model: {
+        ...prev.model,
+        scenarios: [...prev.model.scenarios, nextScenario],
+      },
+      runsByScenario: {
+        ...prev.runsByScenario,
+        [newId]: [res],
+      },
     }));
-    if (activeScenarioId === scenarioId) {
-      setActiveScenarioId(remaining[0].id);
-    }
-    if (removed) {
-      notify('ok', `Deleted "${removed.name}".`, () => {
-        onUpdateProject(activeProject.id, (prev) => ({
-          ...prev,
-          updatedAt: new Date().toISOString(),
-          model: prevSnapshot,
-        }));
-        setActiveScenarioId(removed.id);
-        setToast(null);
-      });
-    }
+    setActiveScenarioId(newId);
+    setActiveMode('play');
+    notify('ok', `Created & tested "${name}".`, () => {
+      onUpdateProject(activeProject.id, (prev) => ({
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        model: prevSnapshot,
+      }));
+      setActiveScenarioId(activeScenario.id);
+      setToast(null);
+    });
   };
 
-  const handleRunFull = (scenarioIdOverride?: string) => {
-    const target = scenarioIdOverride
-      ? activeProject.model.scenarios.find((s) => s.id === scenarioIdOverride)
-      : activeScenario;
-    if (!target) return;
-    sessionRef.current = null;
-    setLiveProgress(null);
-
-    const res = runSimulation(activeProject.model, target);
-    setSessionStatus(res.status);
-    recordRunResult(target.id, res);
-
-    // Silent background run when triggered from Compare tab
-    if (scenarioIdOverride) {
-      if (res.status === 'failed') {
-        notify('error', res.stopReason ?? 'Validation failed before running.');
-      } else if (res.violations.length > 0) {
-        notify('error', `Simulation finished with ${res.violations.length} invariant violation(s).`);
-      } else {
-        notify('ok', `Simulation completed: ${res.metrics.fulfilledOrders} fulfilled, 0 violations.`);
-      }
-      return;
-    }
+  const handlePlayDay = (instant = false) => {
+    if (!activeScenario) return;
+    const res = runSimulation(activeProject.model, activeScenario);
+    recordRunResult(activeScenario.id, res);
+    lastFinishedResultRef.current = res;
 
     if (res.status === 'failed') {
-      setActiveTab('results');
-      notify('error', res.stopReason ?? 'Validation failed before running.');
+      notify('error', res.stopReason ?? 'Fix validation issue before running.');
       return;
     }
 
-    // Launch continuous node-by-node Anime.js animation starting from the beginning node
-    lastFinishedResultRef.current = res;
+    if (instant) {
+      finishPlayback(true, false);
+      return;
+    }
+
     const timeline = compilePlaybackTimeline(activeProject.model, res);
     const compiledJuice = compileTokenJuiceTimeline(
       activeProject.model,
@@ -391,93 +388,24 @@ export function WorkspaceShell({
     setJuiceFrames(compiledJuice);
     setPlaybackFrameIdx(0);
     setPlaybackPaused(false);
-    setActiveTab('builder');
-  };
-
-  const handleStartStepped = () => {
-    if (!activeScenario) return;
-    const session = createSimulationSession(activeProject.model, activeScenario);
-    sessionRef.current = session;
-    const step = session.stepBatch(10);
-    setSessionStatus(session.getStatus());
-    setLiveProgress(session.getProgress());
-    recordRunResult(activeScenario.id, step.snapshot);
-    if (step.done) {
-      setActiveTab('results');
-    }
-  };
-
-  const handlePauseResume = () => {
-    const session = sessionRef.current;
-    if (!session) return;
-    if (session.getStatus() === 'paused') {
-      session.resume();
-    } else {
-      session.pause();
-    }
-    setSessionStatus(session.getStatus());
-    setLiveProgress(session.getProgress());
-  };
-
-  const handleStepTen = () => {
-    const session = sessionRef.current;
-    if (!session || !activeScenario) return;
-    const step = session.stepBatch(10);
-    setSessionStatus(session.getStatus());
-    setLiveProgress(session.getProgress());
-    recordRunResult(activeScenario.id, step.snapshot);
-    if (step.done) {
-      setActiveTab('results');
-    }
-  };
-
-  const handleStop = () => {
-    const session = sessionRef.current;
-    if (!session || !activeScenario) return;
-    const finalSnap = session.stop('Stopped by user before event queue finished.');
-    setSessionStatus(finalSnap.status);
-    setLiveProgress(null);
-    sessionRef.current = null;
-    recordRunResult(activeScenario.id, finalSnap);
-    setActiveTab('results');
-  };
-
-  const handleRunBatch = (count: number) => {
-    if (!activeScenario) return;
-    const summary = runBatchExperiment(activeProject.model, activeScenario, count);
-    onUpdateProject(activeProject.id, (prev) => ({
-      ...prev,
-      updatedAt: new Date().toISOString(),
-      batchSummariesByScenario: {
-        ...prev.batchSummariesByScenario,
-        [activeScenario.id]: summary,
-      },
-    }));
-    // Also ensure there is a latest single run to display alongside
-    if (!latestRun) {
-      const single = runSimulation(activeProject.model, activeScenario);
-      recordRunResult(activeScenario.id, single);
-    }
-    setActiveTab('results');
-    notify('ok', `Completed ${summary.completedRuns}/${summary.requestedRuns} seeded runs.`);
+    setShowProDrawer(true);
   };
 
   const handleSave = async () => {
     const res = await onSaveAll();
     if (res.ok) {
       const label = getStorageDisplayLabel(storageBackend).shortLabel;
-      notify('ok', `Project saved locally (${label}).`);
+      notify('ok', `Saved locally (${label}).`);
     } else {
       notify('error', res.message);
     }
   };
 
-  // Keyboard shortcut: Ctrl/Cmd + Enter runs the active scenario immediately
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && validation.valid) {
         event.preventDefault();
-        handleRunFull();
+        handlePlayDay(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -494,39 +422,40 @@ export function WorkspaceShell({
       return;
     }
     downloadTextFile(`${result.runId}-events.csv`, res.data, 'text/csv;charset=utf-8');
-    notify('ok', 'Exported ordered event history CSV.');
+    notify('ok', 'Exported event log CSV.');
   };
 
-  const storageLabel = getStorageDisplayLabel(storageBackend);
-  const completedSteps: Record<WorkspaceTab, boolean> = {
-    builder: validation.valid,
-    scenario: Boolean(activeScenario),
-    results: Boolean(latestRun),
-    compare:
-      Object.values(activeProject.runsByScenario).filter((arr) => arr && arr.length > 0).length >= 2,
+  const openReportFromResults = (sweep?: SweepResult | null) => {
+    const target = latestRun ?? (activeScenario ? runSimulation(activeProject.model, activeScenario) : null);
+    if (!target) return;
+    setReportModalData({
+      title: `${activeProject.name} — Simulation Brief`,
+      generatedAt: new Date().toISOString(),
+      primaryResult: target,
+      sweepResult: sweep ?? null,
+    });
   };
 
-  const nextStepMeta: { label: string; action: () => void } =
-    activeTab === 'builder'
-      ? { label: 'Next: Set Test', action: () => setActiveTab('scenario') }
-      : activeTab === 'scenario'
-        ? {
-            label: latestRun ? 'Next: Results' : 'Run & Watch',
-            action: () => (latestRun ? setActiveTab('results') : handleRunFull()),
-          }
-        : activeTab === 'results'
-          ? { label: 'Next: Compare', action: () => setActiveTab('compare') }
-          : { label: 'Run Again', action: () => handleRunFull() };
+  const openReportFromCompare = (results: SimulationResult[]) => {
+    if (results.length === 0) return;
+    setReportModalData({
+      title: `${activeProject.name} — Scenario Comparison`,
+      generatedAt: new Date().toISOString(),
+      primaryResult: results[0],
+      comparisonResults: results,
+    });
+  };
 
   return (
     <div className="min-h-[100dvh] bg-[#fafafa] text-black">
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
-      {/* Sticky 64px Header — matches Soft Structuralism */}
-      <header className="sticky top-0 z-30 h-16 border-b border-black/[0.06] bg-white/95 backdrop-blur-md">
+
+      {/* Distraction-free 64px Header (Zero footer clutter) */}
+      <header className="sticky top-0 z-30 h-16 border-b border-black/[0.06] bg-white/95 backdrop-blur-md print:hidden">
         <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6">
-          <div data-tour="header-project" className="flex min-w-0 items-center gap-1.5 sm:gap-3">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
             <button
               type="button"
               onClick={onBackToLanding}
@@ -543,7 +472,7 @@ export function WorkspaceShell({
               className="inline-flex h-10 min-w-0 items-center gap-1.5 rounded-[8px] px-1.5 text-[13px] font-medium text-[#171717] hover:bg-[#f5f5f5] sm:h-8 sm:px-2 sm:text-[14px]"
             >
               <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#737373]" aria-hidden="true" />
-              <span className="max-w-[96px] truncate sm:max-w-[260px]">
+              <span className="max-w-[96px] truncate sm:max-w-[240px]">
                 {activeProject.name}
               </span>
             </button>
@@ -553,24 +482,29 @@ export function WorkspaceShell({
             {installButton}
             <button
               type="button"
+              disabled={updater.checking}
               onClick={() => {
-                setTourStepIdx(0);
-                setTourOpen(true);
+                void updater.checkNow(true);
               }}
-              aria-label="Replay guided tour"
-              title="Start guided tour"
-              className="inline-flex h-10 w-10 items-center justify-center gap-1.5 rounded-[8px] border border-[#e5e5e5] bg-white text-[13px] font-medium text-[#171717] hover:bg-[#f5f5f5] sm:h-8 sm:w-auto sm:px-2.5"
+              aria-label="Check for updates"
+              title="Check for updates"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-[8px] border border-[#e5e5e5] bg-white text-[#525252] hover:bg-[#f5f5f5] hover:text-black disabled:opacity-50 sm:h-8 sm:w-8"
             >
-              <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden md:inline">Guide</span>
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${updater.checking ? 'animate-spin' : ''}`}
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
             </button>
             <button
               type="button"
               onClick={() => setShowImportExportModal(true)}
+              aria-label="Import or export project"
+              title="Import / Export"
               className="hidden h-8 items-center gap-1.5 rounded-[8px] border border-[#e5e5e5] bg-white px-2.5 text-[13px] font-medium text-[#171717] hover:bg-[#f5f5f5] md:inline-flex"
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-              Import / Export
+              Backup
             </button>
             <button
               type="button"
@@ -585,23 +519,22 @@ export function WorkspaceShell({
             </button>
             <button
               type="button"
-              data-tour="header-run"
               disabled={!validation.valid}
-              onClick={() => handleRunFull()}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[26px] bg-black px-3 text-[13px] font-medium text-[#fafafa] transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-40 sm:h-[35px] sm:px-3.5"
+              onClick={() => handlePlayDay(false)}
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-black px-3.5 text-[13px] font-medium text-[#fafafa] transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-40 sm:h-[35px] sm:px-4"
             >
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
-              Run
+              Play
             </button>
           </div>
         </div>
       </header>
 
-      {installBanner}
+      <div className="print:hidden">{installBanner}</div>
 
-      <main id="main-content" className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6 sm:py-6">
+      <main id="main-content" className="mx-auto max-w-[1440px] px-4 py-5 pb-12 sm:px-6 sm:py-6 print:p-0">
         {updater.availableRelease && (
-          <div className="mb-4">
+          <div className="mb-4 print:hidden">
             <UpdateBanner
               release={updater.availableRelease}
               currentVersion={updater.currentVersion}
@@ -615,203 +548,170 @@ export function WorkspaceShell({
         )}
 
         {storageWarning && (
-          <div className="mb-4 rounded-[12px] border border-[#fde68a] bg-[#fffbeb] px-4 py-2.5 text-[13px] text-[#92400e]">
+          <div className="mb-4 rounded-[12px] border border-[#fde68a] bg-[#fffbeb] px-4 py-2.5 text-[13px] text-[#92400e] print:hidden">
             {storageWarning}
           </div>
         )}
 
-        {/* Guided 4-Step Workflow Bar (Krug/Nielsen plain labels + progress checkmarks + Next CTA) */}
-        <div className="mb-6 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        {/* Calm 3-Mode Game Navigation Bar */}
+        <div className="mb-5 flex items-center justify-between gap-3 print:hidden">
           <div
             role="tablist"
-            data-tour="workspace-tabs"
-            aria-label="Guided simulation steps"
-            className="flex w-full items-center gap-1 overflow-x-auto rounded-full bg-white p-1.5 ring-1 ring-black/[0.06] sm:w-auto"
+            aria-label="Workspace views"
+            className="flex w-full items-center gap-1 rounded-full bg-white p-1.5 ring-1 ring-black/[0.06] sm:w-auto"
           >
             {(
               [
-                { id: 'builder', step: '1', label: 'Build', fullLabel: '1. Build' },
-                { id: 'scenario', step: '2', label: 'Test', fullLabel: '2. Test' },
-                { id: 'results', step: '3', label: 'Results', fullLabel: '3. Results' },
-                { id: 'compare', step: '4', label: 'Compare', fullLabel: '4. Compare' },
+                { id: 'play', label: 'Play Board', short: 'Play', Icon: Gamepad2 },
+                { id: 'compare', label: 'Compare', short: 'Compare', Icon: Columns3 },
+                { id: 'log', label: 'Log & Reports', short: 'Reports', Icon: FileBarChart2 },
               ] as const
-            ).map((tab) => {
-              const active = activeTab === tab.id;
-              const done = completedSteps[tab.id];
+            ).map(({ id, label, short, Icon }) => {
+              const active = activeMode === id && !showProDrawer;
               return (
                 <button
-                  key={tab.id}
+                  key={id}
                   role="tab"
                   type="button"
                   aria-selected={active}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`inline-flex min-h-[40px] flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-[13px] font-medium transition-colors ease-swift sm:min-h-[34px] sm:flex-none ${
+                  onClick={() => {
+                    setShowProDrawer(false);
+                    setActiveMode(id);
+                  }}
+                  className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-4 text-[13px] font-medium transition-colors ease-swift sm:min-h-[34px] sm:flex-none ${
                     active
                       ? 'bg-black text-white'
                       : 'text-[#525252] hover:bg-[#f5f5f5] hover:text-black'
                   }`}
                 >
-                  {done && !active && (
-                    <Check className="h-3.5 w-3.5 text-[#0284c7]" strokeWidth={2} aria-hidden="true" />
-                  )}
-                  <span className="sm:hidden">{tab.label}</span>
-                  <span className="hidden sm:inline">{tab.fullLabel}</span>
+                  <Icon className="h-3.5 w-3.5" strokeWidth={1.6} aria-hidden="true" />
+                  <span className="sm:hidden">{short}</span>
+                  <span className="hidden sm:inline">{label}</span>
                 </button>
               );
             })}
           </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
-            <div className="flex items-center gap-2 text-[12px] text-[#737373]">
-              <span
-                title={storageLabel.description}
-                className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-medium text-[#525252] ring-1 ring-black/[0.06]"
-              >
-                <Database className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
-                {storageLabel.shortLabel}
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowImportExportModal(true)}
-                className="underline underline-offset-4 hover:text-black sm:hidden"
-              >
-                Import/Export
-              </button>
-            </div>
-            <IslandButton
-              type="button"
-              onClick={nextStepMeta.action}
-              disabled={!validation.valid && nextStepMeta.label === 'Run & Watch'}
-              icon={<ArrowRight className="h-4 w-4" strokeWidth={1.5} />}
-              className="min-h-[44px] text-[13px] sm:min-h-0"
-            >
-              {nextStepMeta.label}
-            </IslandButton>
-          </div>
         </div>
 
-        {activeTab === 'builder' && (
-          <ModelBuilderView
-            model={activeProject.model}
-            validation={validation}
-            canUndo={undoStack.length > 0}
-            canRedo={redoStack.length > 0}
-            isPlaybackActive={Boolean(playbackTimeline)}
-            playbackState={playbackVisualState}
-            juiceFrame={currentJuiceFrame}
-            playbackSpeed={playbackSpeed}
-            isPlaybackPaused={playbackPaused}
-            playbackBar={
-              playbackTimeline && currentPlaybackFrame ? (
-                <SimulationPlaybackBar
-                  frame={currentPlaybackFrame}
-                  totalFrames={playbackTimeline.frames.length}
-                  isPaused={playbackPaused}
-                  speed={playbackSpeed}
-                  scenarioName={playbackTimeline.scenarioName}
-                  onTogglePause={() => setPlaybackPaused((p) => !p)}
-                  onChangeSpeed={(s) => setPlaybackSpeed(s)}
-                  onSkip={() => finishPlaybackToResults(true)}
-                />
-              ) : undefined
-            }
-            onUndo={handleUndoModel}
-            onRedo={handleRedoModel}
-            onChangeModel={handleChangeModel}
-          />
+        {/* Live Anime.js Pro Diagram Playback / Custom Builder Drawer */}
+        {showProDrawer && (
+          <div className="mb-6 print:hidden">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="text-[13px] font-semibold text-black">
+                {playbackTimeline ? 'Live Flow Replay' : 'Pro Diagram & Rules'}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (playbackTimeline) {
+                    finishPlayback(true, false);
+                  } else {
+                    setShowProDrawer(false);
+                  }
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-full bg-white px-3 text-[12px] font-medium text-black ring-1 ring-black/10 hover:bg-[#f5f5f5]"
+              >
+                <X className="h-3.5 w-3.5" />
+                {playbackTimeline ? 'Back to Board' : 'Close Diagram'}
+              </button>
+            </div>
+            <ModelBuilderView
+              model={activeProject.model}
+              validation={validation}
+              canUndo={undoStack.length > 0}
+              canRedo={redoStack.length > 0}
+              isPlaybackActive={Boolean(playbackTimeline)}
+              playbackState={playbackVisualState}
+              juiceFrame={currentJuiceFrame}
+              playbackSpeed={playbackSpeed}
+              isPlaybackPaused={playbackPaused}
+              playbackBar={
+                playbackTimeline && currentPlaybackFrame ? (
+                  <SimulationPlaybackBar
+                    frame={currentPlaybackFrame}
+                    totalFrames={playbackTimeline.frames.length}
+                    isPaused={playbackPaused}
+                    speed={playbackSpeed}
+                    scenarioName={playbackTimeline.scenarioName}
+                    onTogglePause={() => setPlaybackPaused((p) => !p)}
+                    onChangeSpeed={(s) => setPlaybackSpeed(s)}
+                    onSkip={() => finishPlayback(true, false)}
+                  />
+                ) : undefined
+              }
+              onUndo={handleUndoModel}
+              onRedo={handleRedoModel}
+              onChangeModel={handleChangeModel}
+            />
+          </div>
         )}
 
-        {activeTab === 'scenario' && activeScenario && (
-          <ScenarioRunView
+        {/* Active Primary Mode */}
+        {!showProDrawer && activeMode === 'play' && activeScenario && (
+          <PlayBoardView
             model={activeProject.model}
             scenarios={activeProject.model.scenarios}
             activeScenario={activeScenario}
-            validation={validation}
-            sessionStatus={sessionStatus}
-            liveProgress={liveProgress}
             latestRun={latestRun}
-            onSelectScenario={(id) => {
-              setActiveScenarioId(id);
-              sessionRef.current = null;
-              setSessionStatus('idle');
-              setLiveProgress(null);
-            }}
+            isPlaying={Boolean(playbackTimeline)}
+            playbackFrameMetrics={
+              currentPlaybackFrame
+                ? {
+                    fulfilled: currentPlaybackFrame.counters.fulfilled,
+                    rejected: currentPlaybackFrame.counters.rejected,
+                    failedPayments: currentPlaybackFrame.counters.paymentFailed,
+                    inventory: currentPlaybackFrame.counters.inventoryRemaining,
+                    narrative: currentPlaybackFrame.summary,
+                    timeHours: currentPlaybackFrame.timestampHours,
+                  }
+                : null
+            }
+            onSelectScenario={(id) => setActiveScenarioId(id)}
             onUpdateScenario={handleUpdateScenario}
-            onDuplicateScenario={handleDuplicateScenario}
-            onDeleteScenario={handleDeleteScenario}
-            onRunFull={() => handleRunFull()}
-            onStartStepped={handleStartStepped}
-            onPauseResume={handlePauseResume}
-            onStepTen={handleStepTen}
-            onStop={handleStop}
-            onRunBatch={handleRunBatch}
+            onSaveSnapshot={handleSaveSnapshot}
+            onPlayDay={() => handlePlayDay(false)}
+            onInstantRun={() => handlePlayDay(true)}
+            onApplyQuickFix={(label, overrides) =>
+              handleCreateScenarioWithOverrides(label, overrides)
+            }
+            onJumpToSweep={() => setActiveMode('log')}
+            onJumpToCompare={() => setActiveMode('compare')}
+            onOpenProMode={() => setShowProDrawer(true)}
           />
         )}
 
-        {activeTab === 'results' && (
-          <ResultsView
-            result={latestRun}
-            batchSummary={latestBatch}
-            onRunNow={() => handleRunFull()}
-            onExportEventsCsv={handleExportEventsCsv}
-          />
-        )}
-
-        {activeTab === 'compare' && (
+        {!showProDrawer && activeMode === 'compare' && (
           <CompareView
+            model={activeProject.model}
             scenarios={activeProject.model.scenarios}
             runsByScenario={activeProject.runsByScenario}
-            onRunScenario={(id) => handleRunFull(id)}
+            onOpenReport={openReportFromCompare}
+          />
+        )}
+
+        {!showProDrawer && activeMode === 'log' && (
+          <ResultsView
+            model={activeProject.model}
+            activeScenario={activeScenario}
+            result={
+              latestRun ??
+              (activeScenario
+                ? runSimulation(activeProject.model, activeScenario)
+                : null)
+            }
+            batchSummary={latestBatch}
+            onRunNow={() => handlePlayDay(false)}
+            onExportEventsCsv={handleExportEventsCsv}
+            onOpenReport={openReportFromResults}
+            onCreateWinningScenario={handleCreateScenarioWithOverrides}
           />
         )}
       </main>
 
-      <footer className="mt-10 flex min-h-20 flex-col items-center justify-center gap-2 border-t border-black/[0.06] bg-white px-6 py-5 text-center sm:flex-row sm:gap-5">
-        <p className="text-[13px] text-[#737373]">
-          Runledger v{updater.currentVersion} · Stored locally ({storageLabel.shortLabel}). Inspect{' '}
-          <button
-            type="button"
-            onClick={() => onOpenDocs('architecture')}
-            className="font-medium underline underline-offset-4 hover:text-black"
-          >
-            docs
-          </button>{' '}
-          or{' '}
-          <button
-            type="button"
-            onClick={() => onOpenDocs('limits')}
-            className="font-medium underline underline-offset-4 hover:text-black"
-          >
-            reproducibility notes
-          </button>
-          .
-        </p>
-        <button
-          type="button"
-          disabled={updater.checking}
-          onClick={() => {
-            void updater.checkNow(true);
-          }}
-          className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#525252] hover:text-black disabled:opacity-50"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 ${updater.checking ? 'animate-spin' : ''}`}
-            strokeWidth={1.5}
-            aria-hidden="true"
-          />
-          {updater.checking ? 'Checking...' : 'Check for updates'}
-        </button>
-        {updater.statusMessage && (
-          <span className="text-[12px] text-[#525252]" role="status">
-            {updater.statusMessage}
-          </span>
-        )}
-      </footer>
-
       {toast && (
         <div
           role="status"
-          className={`fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 right-4 z-50 flex items-center justify-between gap-3 rounded-[14px] border px-4 py-3 text-[13px] font-medium shadow-md sm:left-auto sm:right-5 sm:max-w-[420px] ${
+          className={`fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 right-4 z-50 flex items-center justify-between gap-3 rounded-[14px] border px-4 py-3 text-[13px] font-medium shadow-md sm:left-auto sm:right-5 sm:max-w-[420px] print:hidden ${
             toast.kind === 'ok'
               ? 'border-[#e5e5e5] bg-black text-[#fafafa]'
               : 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]'
@@ -842,10 +742,13 @@ export function WorkspaceShell({
             if (proj?.model.scenarios[0]) {
               setActiveScenarioId(proj.model.scenarios[0].id);
             }
+            setShowProDrawer(false);
+            setActiveMode('play');
           }}
           onCreateFromTemplate={(tplId) => {
             onCreateProject(tplId);
-            setActiveTab('scenario');
+            setShowProDrawer(false);
+            setActiveMode('play');
           }}
           onDuplicateProject={onDuplicateProject}
           onDeleteProject={onDeleteProject}
@@ -865,17 +768,12 @@ export function WorkspaceShell({
         />
       )}
 
-      <OnboardingTour
-        isOpen={tourOpen}
-        steps={ONBOARDING_TOUR_STEPS}
-        stepIndex={tourStepIdx}
-        onStepChange={setTourStepIdx}
-        onSelectTab={(tab) => setActiveTab(tab)}
-        onComplete={() => {
-          markOnboardingTourSeen();
-          setTourOpen(false);
-        }}
-      />
+      {reportModalData && (
+        <ExecutiveReportModal
+          data={reportModalData}
+          onClose={() => setReportModalData(null)}
+        />
+      )}
     </div>
   );
 }

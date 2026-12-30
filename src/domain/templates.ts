@@ -9,13 +9,24 @@ import type {
   BusinessModel,
   BusinessRule,
   Connection,
+  DemandSourceConfig,
   InvariantDefinition,
+  InventoryConfig,
+  LedgerConfig,
+  PaymentConfig,
   ProjectRecord,
   ScenarioConfig,
 } from './types';
 
 export interface TemplateMetadata {
-  id: 'online_store' | 'oversell_violation' | 'high_capacity' | 'blank';
+  id:
+    | 'online_store'
+    | 'cafe_queue'
+    | 'saas_subscription'
+    | 'subscription_box'
+    | 'oversell_violation'
+    | 'high_capacity'
+    | 'blank';
   name: string;
   tagline: string;
   description: string;
@@ -28,16 +39,40 @@ export const PROJECT_TEMPLATES: TemplateMetadata[] = [
     name: 'Online Store',
     tagline: '20 units · 100 orders · 10/hr · 5% payment fail',
     description:
-      'Reference MVP scenario showing stock depletion, capacity throttling, payment failures, and zero invariant violations.',
-    highlight: 'Recommended starting model',
+      'Reference retail flow showing stock depletion, hourly throttling, payment failures, and zero rule breaks.',
+    highlight: 'Best first play',
+  },
+  {
+    id: 'cafe_queue',
+    name: 'Cafe Queue',
+    tagline: 'Morning rush wave · mid-shift restock · 22 drinks/hr',
+    description:
+      'Espresso bar hit by a sharp morning surge with perishable cups auto-restocking after a 1-hour supplier drop.',
+    highlight: 'Rush hour sim',
+  },
+  {
+    id: 'saas_subscription',
+    name: 'SaaS Subscription',
+    tagline: 'Trial signups · card retry recovery · 8% refunds',
+    description:
+      'Digital seats with abundant stock, automated card-decline retries, and refund/churn drag on net margin.',
+    highlight: 'Recurring revenue',
+  },
+  {
+    id: 'subscription_box',
+    name: 'Subscription Box',
+    tagline: 'Monthly drop · 2h lead-time restock · returns',
+    description:
+      'Batch box launch combining launch-wave demand, supplier lead-time replenishment, payment retries, and returns.',
+    highlight: 'Full realism',
   },
   {
     id: 'oversell_violation',
     name: 'Oversell Policy Test',
-    tagline: 'Oversell enabled · deliberate invariant check',
+    tagline: 'Oversell enabled · deliberate rule-break check',
     description:
       'Intentionally disables the negative-inventory guard while keeping the inventory >= 0 invariant active so you can inspect real violations.',
-    highlight: 'Integrity check fixture',
+    highlight: 'Integrity check',
   },
   {
     id: 'high_capacity',
@@ -45,15 +80,15 @@ export const PROJECT_TEMPLATES: TemplateMetadata[] = [
     tagline: '120 units · 100 orders · 25/hr · 3% payment fail',
     description:
       'Compare how added starting stock and throughput absorb demand spikes with lower rejection losses.',
-    highlight: 'Scale comparison',
+    highlight: 'Scale test',
   },
   {
     id: 'blank',
     name: 'Blank Storefront',
     tagline: 'Minimal defaults ready to customize',
     description:
-      'Starts with the five core business components wired and waiting for your own parameters and rules.',
-    highlight: 'Start from scratch',
+      'Starts with the five core business stations wired and waiting for your own settings and rules.',
+    highlight: 'Start fresh',
   },
 ];
 
@@ -315,6 +350,123 @@ export function createProjectFromTemplate(
         '42',
         { totalOrders: 200 }
       ),
+    ];
+  } else if (templateId === 'cafe_queue') {
+    name = 'Cafe Queue';
+    description =
+      'Busy coffee bar handling a morning launch wave with auto-restocking supplies and quick drink pricing.';
+    pipeline = buildStandardPipeline({
+      initialStock: 45,
+      totalOrders: 140,
+      arrivalWindowHours: 6,
+      capacityPerHour: 22,
+      failureProbability: 0.03,
+      unitPrice: 7,
+      unitCost: 2.2,
+      paymentFee: 0.25,
+      fixedOperatingCost: 180,
+      allowOversell: false,
+      enforceHardCapacity: true,
+    });
+    const d = pipeline.components.find((c) => c.type === 'demand_source')!;
+    if (d.type === 'demand_source') {
+      (d.config as DemandSourceConfig).arrivalPattern = 'launch_spike';
+    }
+    const inv = pipeline.components.find((c) => c.type === 'inventory')!;
+    if (inv.type === 'inventory') {
+      const invCfg = inv.config as InventoryConfig;
+      invCfg.enableAutoRestock = true;
+      invCfg.restockThreshold = 15;
+      invCfg.restockQuantity = 60;
+      invCfg.restockLeadTimeHours = 1;
+      invCfg.restockCostPerBatch = 18;
+    }
+    scenarios = [
+      makeScenario('scen-cafe-base', 'Morning Rush (1 Barista)', '22 drinks/hr with 1h supply restock.', '42'),
+      makeScenario('scen-cafe-2barista', 'Add 2nd Barista (40/hr)', 'Double throughput during peak morning wave.', '42', { capacityPerHour: 40 }),
+      makeScenario('scen-cafe-norestock', 'No Auto-Restock', 'Shows what happens when cups run out mid-rush.', '42', { enableAutoRestock: false }),
+    ];
+  } else if (templateId === 'saas_subscription') {
+    name = 'SaaS Subscription';
+    description =
+      'Digital SaaS signups testing onboarding speed, automated card-decline retries, and refund/churn drag.';
+    pipeline = buildStandardPipeline({
+      initialStock: 500,
+      totalOrders: 120,
+      arrivalWindowHours: 10,
+      capacityPerHour: 18,
+      failureProbability: 0.14,
+      unitPrice: 49,
+      unitCost: 6,
+      paymentFee: 1.8,
+      fixedOperatingCost: 480,
+      allowOversell: false,
+      enforceHardCapacity: true,
+    });
+    const pay = pipeline.components.find((c) => c.type === 'payment')!;
+    if (pay.type === 'payment') {
+      const payCfg = pay.config as PaymentConfig;
+      payCfg.retryOnFailure = true;
+      payCfg.maxPaymentRetries = 2;
+      payCfg.retryDelayHours = 0.25;
+    }
+    const led = pipeline.components.find((c) => c.type === 'ledger')!;
+    if (led.type === 'ledger') {
+      const ledCfg = led.config as LedgerConfig;
+      ledCfg.refundProbability = 0.08;
+      ledCfg.restockOnReturn = true;
+    }
+    scenarios = [
+      makeScenario('scen-saas-retry', 'Smart Retries (2x)', 'Baseline with automated card recovery enabled.', '42'),
+      makeScenario('scen-saas-noretry', 'No Retries (Baseline)', 'Compares lost revenue without retry logic.', '42', { retryOnFailure: false }),
+      makeScenario('scen-saas-lowchurn', 'Low Refund (2%)', 'Tests cutting refund/churn drag from 8% to 2%.', '42', { refundProbability: 0.02 }),
+    ];
+  } else if (templateId === 'subscription_box') {
+    name = 'Subscription Box';
+    description =
+      'Monthly drop box with launch-wave demand, 2-hour supplier lead-time restocks, payment retries, and customer returns.';
+    pipeline = buildStandardPipeline({
+      initialStock: 60,
+      totalOrders: 160,
+      arrivalWindowHours: 12,
+      capacityPerHour: 16,
+      failureProbability: 0.09,
+      unitPrice: 58,
+      unitCost: 24,
+      paymentFee: 2,
+      fixedOperatingCost: 340,
+      allowOversell: false,
+      enforceHardCapacity: true,
+    });
+    const d = pipeline.components.find((c) => c.type === 'demand_source')!;
+    if (d.type === 'demand_source') {
+      (d.config as DemandSourceConfig).arrivalPattern = 'launch_spike';
+    }
+    const inv = pipeline.components.find((c) => c.type === 'inventory')!;
+    if (inv.type === 'inventory') {
+      const invCfg = inv.config as InventoryConfig;
+      invCfg.enableAutoRestock = true;
+      invCfg.restockThreshold = 20;
+      invCfg.restockQuantity = 75;
+      invCfg.restockLeadTimeHours = 2;
+      invCfg.restockCostPerBatch = 45;
+    }
+    const pay = pipeline.components.find((c) => c.type === 'payment')!;
+    if (pay.type === 'payment') {
+      const payCfg = pay.config as PaymentConfig;
+      payCfg.retryOnFailure = true;
+      payCfg.maxPaymentRetries = 1;
+    }
+    const led = pipeline.components.find((c) => c.type === 'ledger')!;
+    if (led.type === 'ledger') {
+      const ledCfg = led.config as LedgerConfig;
+      ledCfg.refundProbability = 0.06;
+      ledCfg.restockOnReturn = true;
+    }
+    scenarios = [
+      makeScenario('scen-box-base', 'Drop Day (60 + Restock)', 'Balanced launch with 2h restock & 1x retry.', '42'),
+      makeScenario('scen-box-bigstock', 'Pre-Order 140 Boxes', 'Skip restock lag by stocking ahead of launch.', '42', { initialStock: 140, enableAutoRestock: false }),
+      makeScenario('scen-box-fastpack', 'Fast Packing (28/hr)', 'Adds temp packers to absorb the launch wave.', '42', { capacityPerHour: 28 }),
     ];
   } else if (templateId === 'blank') {
     name = 'Untitled Business Model';

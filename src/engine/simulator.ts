@@ -98,6 +98,15 @@ function extractAssumptions(
     allowOversell: ov.allowOversell ?? inventory.allowOversell,
     enforceHardCapacity: ov.enforceHardCapacity ?? processor.enforceHardCapacity,
     arrivalPattern: ov.arrivalPattern ?? demand.arrivalPattern,
+    enableAutoRestock: ov.enableAutoRestock ?? inventory.enableAutoRestock,
+    restockThreshold: ov.restockThreshold ?? inventory.restockThreshold,
+    restockQuantity: ov.restockQuantity ?? inventory.restockQuantity,
+    restockLeadTimeHours: Math.max(0.25, ov.restockLeadTimeHours ?? inventory.restockLeadTimeHours ?? 1),
+    restockCostPerBatch: Math.max(0, ov.restockCostPerBatch ?? inventory.restockCostPerBatch ?? 0),
+    retryOnFailure: ov.retryOnFailure ?? payment.retryOnFailure,
+    maxPaymentRetries: Math.max(0, Math.min(3, Math.floor(ov.maxPaymentRetries ?? payment.maxPaymentRetries ?? 1))),
+    refundProbability: Math.max(0, Math.min(0.5, ov.refundProbability ?? ledger.refundProbability ?? 0)),
+    restockOnReturn: ov.restockOnReturn ?? ledger.restockOnReturn ?? false,
     currency: ledger.currency,
     maxEvents: scenario.maxEvents,
     maxTimeHours: scenario.maxTimeHours,
@@ -270,6 +279,8 @@ export function createSimulationSession(
   let inventory = assumptions.initialStock;
   let minInventoryObserved = inventory;
   let unitsRestocked = 0;
+  let restockOrdersPlaced = 0;
+  let restockInTransit = false;
 
   let incomingOrders = 0;
   let fulfilledOrders = 0;
@@ -277,6 +288,10 @@ export function createSimulationSession(
   let deferredOrders = 0;
   let successfulPayments = 0;
   let failedPayments = 0;
+  let retriedPayments = 0;
+  let recoveredPayments = 0;
+  let refundedOrders = 0;
+  let refundedAmount = 0;
   let paymentAttempts = 0;
   let peakOrdersInHour = 0;
   let invariantsEvaluated = 0;
@@ -312,12 +327,15 @@ export function createSimulationSession(
       assumptions.fixedOperatingCost +
         fulfilledOrders * assumptions.orderQuantity * assumptions.unitCost +
         paymentAttempts * assumptions.paymentFee +
-        rejectedOrders * ledgerCfg.rejectedOrderPenalty
+        rejectedOrders * ledgerCfg.rejectedOrderPenalty +
+        restockOrdersPlaced * (assumptions.restockCostPerBatch ?? 0)
     );
   }
 
   function computeGrossRevenue(): number {
-    return roundMoney(fulfilledOrders * assumptions.orderQuantity * assumptions.unitPrice);
+    return roundMoney(
+      Math.max(0, fulfilledOrders * assumptions.orderQuantity * assumptions.unitPrice - refundedAmount)
+    );
   }
 
   function ensureHourCloseScheduled(hour: number): void {
@@ -659,19 +677,45 @@ export function createSimulationSession(
           order.state === 'PAYMENT_FAILED' && order.paymentSuccess === false
         );
 
-        if (payCfg.retryOnFailure && attempt === 1) {
-          scheduler.schedule({
-            timestampHours: roundTime(ev.timestampHours + 0.25),
-            eventType: 'ORDER_PROCESS_START',
-            componentId: processorComp.id,
-            payload: { orderId, quantity: order.quantity, attempt: 2 },
-          });
-          ensureHourCloseScheduled(Math.floor(ev.timestampHours + 0.25));
+        const maxRetries = assumptions.retryOnFailure ? (assumptions.maxPaymentRetries ?? 1) : 0;
+        if (maxRetries > 0 && attempt <= maxRetries) {
+          const retryDelay = Math.max(0.1, payCfg.retryDelayHours ?? 0.25);
+          const retryTime = roundTime(ev.timestampHours + retryDelay);
+          if (retryTime <= assumptions.maxTimeHours) {
+            retriedPayments += 1;
+            recordEvent(
+              {
+                timestampHours: ev.timestampHours,
+                hourBucket: hour,
+                priority: ev.priority,
+                eventType: 'PAYMENT_RETRY_SCHEDULED',
+                componentId: paymentComp.id,
+                componentName: paymentComp.name,
+                orderId,
+                outcome: 'ok',
+                summary: `Retry #${attempt} queued for ${orderId} at hour ${retryTime}.`,
+                details: { attempt, retryAtHour: retryTime },
+                inventoryAfter: inventory,
+              },
+              `${ev.id}-retry`,
+              ev.sequence
+            );
+            scheduler.schedule({
+              timestampHours: retryTime,
+              eventType: 'ORDER_PROCESS_START',
+              componentId: processorComp.id,
+              payload: { orderId, quantity: order.quantity, attempt: attempt + 1 },
+            });
+            ensureHourCloseScheduled(Math.floor(retryTime));
+          }
         }
         return;
       }
 
       successfulPayments += 1;
+      if ((ev.payload.attempt ?? 1) > 1) {
+        recoveredPayments += 1;
+      }
       order.state = 'PAID';
 
       recordEvent(
@@ -684,8 +728,11 @@ export function createSimulationSession(
           componentName: paymentComp.name,
           orderId,
           outcome: 'ok',
-          summary: `Payment succeeded for ${orderId}; queued for fulfillment.`,
-          details: { failureProbability: assumptions.failureProbability },
+          summary:
+            (ev.payload.attempt ?? 1) > 1
+              ? `Payment succeeded on retry for ${orderId}; queued for fulfillment.`
+              : `Payment succeeded for ${orderId}; queued for fulfillment.`,
+          details: { failureProbability: assumptions.failureProbability, attempt: ev.payload.attempt ?? 1 },
           inventoryAfter: inventory,
         },
         ev.id,
@@ -764,20 +811,57 @@ export function createSimulationSession(
         ev.sequence
       );
 
-      // Optional auto-restock scheduled for next hour
-      if (
-        invCfg.enableAutoRestock &&
-        invCfg.restockQuantity > 0 &&
-        inventory <= invCfg.restockThreshold
-      ) {
-        const restockTime = roundTime(hour + 1);
-        if (restockTime <= assumptions.maxTimeHours) {
-          ensureHourCloseScheduled(hour + 1);
+      // Optional refunds/returns sampled deterministically only when refundProbability > 0
+      const refundProb = assumptions.refundProbability ?? 0;
+      if (refundProb > 0 && rng.sampleBernoulli(refundProb)) {
+        const refundTime = roundTime(ev.timestampHours + Math.max(0.25, ledgerCfg.refundWindowHours ?? 1));
+        if (refundTime <= assumptions.maxTimeHours) {
+          ensureHourCloseScheduled(Math.floor(refundTime));
           scheduler.schedule({
-            timestampHours: restockTime,
+            timestampHours: refundTime,
+            eventType: 'ORDER_REFUNDED',
+            componentId: ledgerComp.id,
+            payload: { orderId, quantity: order.quantity },
+          });
+        }
+      }
+
+      // Optional auto-restock with realistic supplier lead time (one in-flight batch at a time)
+      const restockQty = assumptions.restockQuantity ?? invCfg.restockQuantity;
+      const restockThreshold = assumptions.restockThreshold ?? invCfg.restockThreshold;
+      const leadHours = assumptions.restockLeadTimeHours ?? invCfg.restockLeadTimeHours ?? 1;
+      if (
+        assumptions.enableAutoRestock &&
+        !restockInTransit &&
+        restockQty > 0 &&
+        inventory <= restockThreshold
+      ) {
+        const arrivalTime = roundTime(ev.timestampHours + leadHours);
+        if (arrivalTime <= assumptions.maxTimeHours) {
+          restockInTransit = true;
+          restockOrdersPlaced += 1;
+          recordEvent(
+            {
+              timestampHours: ev.timestampHours,
+              hourBucket: hour,
+              priority: ev.priority,
+              eventType: 'RESTOCK_ORDERED',
+              componentId: inventoryComp.id,
+              componentName: inventoryComp.name,
+              outcome: 'ok',
+              summary: `Ordered +${restockQty} units (arrives in ${leadHours}h at hour ${arrivalTime}).`,
+              details: { quantity: restockQty, leadTimeHours: leadHours, arrivalHour: arrivalTime },
+              inventoryAfter: inventory,
+            },
+            `${ev.id}-restock-order`,
+            ev.sequence
+          );
+          ensureHourCloseScheduled(Math.floor(arrivalTime));
+          scheduler.schedule({
+            timestampHours: arrivalTime,
             eventType: 'INVENTORY_RESTOCKED',
             componentId: inventoryComp.id,
-            payload: { quantity: invCfg.restockQuantity },
+            payload: { quantity: restockQty },
           });
         }
       }
@@ -789,6 +873,7 @@ export function createSimulationSession(
       const before = inventory;
       inventory += qty;
       unitsRestocked += qty;
+      restockInTransit = false;
       bucket.inventoryEnd = inventory;
       recordEvent(
         {
@@ -799,8 +884,42 @@ export function createSimulationSession(
           componentId: inventoryComp.id,
           componentName: inventoryComp.name,
           outcome: 'ok',
-          summary: `Restocked ${qty} units (${before} -> ${inventory}).`,
+          summary: `Supplier delivery arrived: +${qty} units (${before} -> ${inventory}).`,
           details: { added: qty, after: inventory },
+          inventoryAfter: inventory,
+        },
+        ev.id,
+        ev.sequence
+      );
+      return;
+    }
+
+    if (ev.eventType === 'ORDER_REFUNDED') {
+      const orderId = ev.payload.orderId ?? '';
+      const qty = ev.payload.quantity ?? assumptions.orderQuantity;
+      const refundVal = roundMoney(qty * assumptions.unitPrice);
+      refundedOrders += 1;
+      refundedAmount = roundMoney(refundedAmount + refundVal);
+      if (assumptions.restockOnReturn) {
+        inventory += qty;
+      }
+      bucket.inventoryEnd = inventory;
+      bucket.revenueCumulative = computeGrossRevenue();
+      bucket.costCumulative = computeTotalCost();
+      recordEvent(
+        {
+          timestampHours: ev.timestampHours,
+          hourBucket: hour,
+          priority: ev.priority,
+          eventType: ev.eventType,
+          componentId: ledgerComp.id,
+          componentName: ledgerComp.name,
+          orderId,
+          outcome: 'ok',
+          summary: assumptions.restockOnReturn
+            ? `Order ${orderId} refunded (-$${refundVal.toFixed(2)}); ${qty} unit returned to stock.`
+            : `Order ${orderId} refunded (-$${refundVal.toFixed(2)}).`,
+          details: { refundAmount: refundVal, restocked: Boolean(assumptions.restockOnReturn) },
           inventoryAfter: inventory,
         },
         ev.id,
@@ -868,6 +987,11 @@ export function createSimulationSession(
         deferredOrders,
         successfulPayments,
         failedPayments,
+        retriedPayments,
+        recoveredPayments,
+        refundedOrders,
+        refundedAmount,
+        restockOrdersPlaced,
         startingInventory: assumptions.initialStock,
         remainingInventory: inventory,
         minInventoryObserved,

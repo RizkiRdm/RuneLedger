@@ -57,6 +57,8 @@ export const COMPONENT_CATALOG: { [K in ComponentType]: ComponentDefinition<K> }
       restockThreshold: 0,
       restockQuantity: 0,
       enableAutoRestock: false,
+      restockLeadTimeHours: 1,
+      restockCostPerBatch: 0,
     },
   },
   processor: {
@@ -92,6 +94,8 @@ export const COMPONENT_CATALOG: { [K in ComponentType]: ComponentDefinition<K> }
       failureProbability: 0.05,
       processingFee: 2,
       retryOnFailure: false,
+      maxPaymentRetries: 1,
+      retryDelayHours: 0.25,
     },
   },
   ledger: {
@@ -108,6 +112,9 @@ export const COMPONENT_CATALOG: { [K in ComponentType]: ComponentDefinition<K> }
       fixedOperatingCost: 120,
       currency: 'USD',
       rejectedOrderPenalty: 0,
+      refundProbability: 0,
+      restockOnReturn: false,
+      refundWindowHours: 1,
     },
   },
 };

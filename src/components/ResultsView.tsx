@@ -10,97 +10,101 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  FileText,
   Play,
   Search,
   XCircle,
 } from 'lucide-react';
 import type {
   BatchExperimentSummary,
-  EventOutcome,
+  BusinessModel,
   EventRecord,
+  ScenarioConfig,
   SimulationResult,
 } from '../domain/types';
 import { buildRunTakeaway } from '../domain/insights';
+import { getOrderLogBadge, getToneClasses, type OrderLogBadge } from '../engine/orderLog';
+import type { SweepResult } from '../engine/sweeps';
 import { formatHourTime, formatMoney, formatPercent } from '../utils/format';
 import {
   BatchDistributionChart,
   HourlyOrdersBarChart,
   InventoryAreaChart,
 } from './Charts';
+import { SweepChartCard } from './SweepChartCard';
 
 interface ResultsViewProps {
+  model?: BusinessModel;
+  activeScenario?: ScenarioConfig;
   result: SimulationResult | null;
   batchSummary: BatchExperimentSummary | null;
   onRunNow: () => void;
   onExportEventsCsv: (result: SimulationResult) => void;
+  onOpenReport?: (sweep?: SweepResult | null) => void;
+  onCreateWinningScenario?: (name: string, overrides: Partial<ScenarioConfig['overrides']>) => void;
 }
 
-const OUTCOME_FILTERS: Array<{ id: 'all' | EventOutcome; label: string }> = [
+const OUTCOME_FILTERS: Array<{ id: 'all' | OrderLogBadge['filterKey']; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'fulfilled', label: 'Completed' },
   { id: 'rejected', label: 'Out of stock' },
   { id: 'payment_failed', label: 'Payment failed' },
+  { id: 'retried', label: 'Retried' },
+  { id: 'restock', label: 'Restocks' },
+  { id: 'refunded', label: 'Refunds' },
   { id: 'deferred', label: 'Delayed' },
   { id: 'violation', label: 'Rule breaks' },
 ];
 
-function getOutcomeDisplay(outcome: EventOutcome): {
+function getBadgeDisplay(ev: EventRecord): {
   label: string;
   className: string;
+  filterKey: OrderLogBadge['filterKey'];
   Icon: typeof CheckCircle2;
 } {
-  switch (outcome) {
-    case 'violation':
-      return {
-        label: 'Rule break',
-        className: 'bg-[#fef2f2] text-[#991b1b] ring-[#fecaca]',
-        Icon: AlertTriangle,
-      };
-    case 'payment_failed':
-      return {
-        label: 'Payment failed',
-        className: 'bg-[#fffbeb] text-[#92400e] ring-[#fde68a]',
-        Icon: AlertOctagon,
-      };
-    case 'fulfilled':
-      return {
-        label: 'Completed',
-        className: 'bg-[#f0f9ff] text-[#0369a1] ring-[#bae6fd]',
-        Icon: CheckCircle2,
-      };
-    case 'rejected':
-      return {
-        label: 'Out of stock',
-        className: 'bg-[#f5f5f5] text-[#404040] ring-[#e5e5e5]',
-        Icon: XCircle,
-      };
-    default:
-      return {
-        label: outcome.replaceAll('_', ' '),
-        className: 'bg-[#f5f5f5] text-[#525252] ring-[#e5e5e5]',
-        Icon: CheckCircle2,
-      };
-  }
+  const badge = getOrderLogBadge(ev.eventType, ev.outcome);
+  const Icon =
+    badge.tone === 'crimson'
+      ? AlertTriangle
+      : badge.tone === 'amber'
+        ? AlertOctagon
+        : badge.filterKey === 'rejected'
+          ? XCircle
+          : CheckCircle2;
+  return {
+    label: badge.label,
+    className: getToneClasses(badge.tone),
+    filterKey: badge.filterKey,
+    Icon,
+  };
 }
 
 export function ResultsView({
+  model,
+  activeScenario,
   result,
   batchSummary,
   onRunNow,
   onExportEventsCsv,
+  onOpenReport,
+  onCreateWinningScenario,
 }: ResultsViewProps) {
-  const [outcomeFilter, setOutcomeFilter] = useState<'all' | EventOutcome>('all');
+  const [outcomeFilter, setOutcomeFilter] = useState<'all' | OrderLogBadge['filterKey']>('all');
   const [query, setQuery] = useState('');
   const [highlightedEventId, setHighlightedEventId] = useState<string | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<EventRecord | null>(null);
+  const [lastSweep, setLastSweep] = useState<SweepResult | null>(null);
 
   const filteredEvents = useMemo(() => {
     if (!result) return [];
     const q = query.trim().toLowerCase();
     return result.events.filter((ev) => {
-      if (outcomeFilter !== 'all' && ev.outcome !== outcomeFilter) return false;
+      if (outcomeFilter !== 'all' && getOrderLogBadge(ev.eventType, ev.outcome).filterKey !== outcomeFilter) {
+        return false;
+      }
       if (q.length > 0) {
-        const hay = `${ev.eventId} ${ev.orderId ?? ''} ${ev.componentName} ${ev.summary} ${ev.eventType}`.toLowerCase();
+        const label = getOrderLogBadge(ev.eventType, ev.outcome).label;
+        const hay = `${ev.eventId} ${ev.orderId ?? ''} ${ev.componentName} ${ev.summary} ${ev.eventType} ${label}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -187,11 +191,32 @@ export function ResultsView({
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2 text-[12px]">
-          <span className="rounded-[8px] bg-[#f5f5f5] px-2.5 py-1.5 text-[#171717] tabular-nums">
+          <span className="rounded-full bg-[#f5f5f5] px-3 py-1.5 text-[#171717] tabular-nums">
             Stock {a.initialStock} · Demand {a.totalOrders} · Cap {a.capacityPerHour}/hr · Fail {formatPercent(a.failureProbability)}
           </span>
+          {onOpenReport && (
+            <button
+              type="button"
+              onClick={() => onOpenReport(lastSweep)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-black px-3.5 text-[12px] font-medium text-white hover:opacity-90 sm:min-h-0 sm:h-8"
+            >
+              <FileText className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              Export Report
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Automatic Stock & Capacity Sweep Decision Finder */}
+      {model && activeScenario && onCreateWinningScenario && (
+        <SweepChartCard
+          model={model}
+          scenario={activeScenario}
+          currency={a.currency}
+          onCreateWinningScenario={onCreateWinningScenario}
+          onSweepComputed={setLastSweep}
+        />
+      )}
 
       {/* Plain-English Takeaway (strictly derived from engine metrics) */}
       {(() => {
@@ -555,7 +580,7 @@ export function ResultsView({
               filteredEvents.slice(0, 80).map((ev) => {
                 const isHl =
                   ev.eventId === highlightedEventId || ev.eventId === selectedEvent?.eventId;
-                const badge = getOutcomeDisplay(ev.outcome);
+                const badge = getBadgeDisplay(ev);
                 const BadgeIcon = badge.Icon;
                 return (
                   <button
@@ -640,7 +665,7 @@ export function ResultsView({
                 {filteredEvents.slice(0, 250).map((ev) => {
                   const isHl =
                     ev.eventId === highlightedEventId || ev.eventId === selectedEvent?.eventId;
-                  const badge = getOutcomeDisplay(ev.outcome);
+                  const badge = getBadgeDisplay(ev);
                   const BadgeIcon = badge.Icon;
                   return (
                     <tr

@@ -21,12 +21,15 @@ export interface ScheduledEvent<TPayload = Record<string, unknown>> {
 
 export const EVENT_PRIORITIES: Record<SimulationEventType, number> = {
   INVENTORY_RESTOCKED: 10,
+  RESTOCK_ORDERED: 15,
   ORDER_PROCESS_COMPLETE: 20,
   PAYMENT_EVALUATED: 30,
+  PAYMENT_RETRY_SCHEDULED: 35,
   INVENTORY_UPDATED: 40,
   RULE_EVALUATED: 45,
   ORDER_PROCESS_START: 50,
   ORDER_ARRIVED: 60,
+  ORDER_REFUNDED: 70,
   HOUR_CLOSED: 90,
 };
 

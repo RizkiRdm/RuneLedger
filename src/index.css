@@ -144,3 +144,14 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+@media print {
+  body,
+  html {
+    background: #ffffff !important;
+  }
+  .print-report-area {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+}
