@@ -371,7 +371,7 @@ export function DocsModal({
         {tab === 'architecture' && (
           <div className="space-y-3 text-[14px] leading-6 text-[#171717]">
             <p>
-              Runledger follows a modular monolith organized with ICM workspace conventions
+              <strong className="font-semibold text-black">Runledger v2.0</strong> follows a modular monolith organized with ICM workspace conventions
               (<span className="font-mono text-[12px]">AGENTS.md</span>,{' '}
               <span className="font-mono text-[12px]">CONTEXT.md</span>,{' '}
               <span className="font-mono text-[12px]">map/</span>,{' '}
@@ -379,11 +379,12 @@ export function DocsModal({
               <span className="font-mono text-[12px]">stages/</span>).
             </p>
             <ul className="list-disc space-y-1.5 pl-5 text-[13px] text-[#737373]">
-              <li><strong className="text-black">Model & Validation:</strong> <span className="font-mono">src/domain/</span> defines typed components, ports, templates, and actionable validation.</li>
-              <li><strong className="text-black">Rules:</strong> <span className="font-mono">src/rules/expression.ts</span> evaluates a bounded recursive-descent grammar with zero arbitrary code execution.</li>
+              <li><strong className="text-black">Model & Validation:</strong> <span className="font-mono">src/domain/</span> defines typed components, ports, templates, plain-English takeaways, and the bidirectional React Flow graph adapter (<span className="font-mono">flowAdapter.ts</span>).</li>
+              <li><strong className="text-black">Rules:</strong> <span className="font-mono">src/rules/</span> provides a visual dropdown builder synced with a bounded recursive-descent expression evaluator (zero arbitrary code execution).</li>
               <li><strong className="text-black">Probability:</strong> <span className="font-mono">src/probability/rng.ts</span> isolates seeded mulberry32 Bernoulli sampling.</li>
-              <li><strong className="text-black">Engine:</strong> <span className="font-mono">src/engine/</span> runs a deterministic min-heap event queue ordered by timestamp, priority, and sequence.</li>
-              <li><strong className="text-black">Persistence & Boundary:</strong> <span className="font-mono">src/persistence/</span> and <span className="font-mono">src/integrations/</span> isolate storage and import/export.</li>
+              <li><strong className="text-black">Engine & Playback:</strong> <span className="font-mono">src/engine/</span> runs a deterministic min-heap event queue and compiles ordered event logs into Motion animation frames (<span className="font-mono">playback.ts</span>) so visuals never alter outcomes.</li>
+              <li><strong className="text-black">Graph UI & Onboarding:</strong> <span className="font-mono">@xyflow/react</span> powers the desktop node canvas (paired with a mobile card-list view), and <span className="font-mono">src/onboarding/</span> drives the replayable spotlight tour.</li>
+              <li><strong className="text-black">Persistence & Boundary:</strong> <span className="font-mono">src/persistence/</span>, <span className="font-mono">src/pwa/</span>, and <span className="font-mono">src/integrations/</span> isolate local storage, offline PWA support, and JSON/CSV import/export.</li>
             </ul>
           </div>
         )}
@@ -391,10 +392,10 @@ export function DocsModal({
         {tab === 'prd' && (
           <div className="space-y-2 text-[13px] leading-5 text-[#737373]">
             <p className="text-[#171717]">
-              Implements MVP capabilities <span className="font-mono">CAP-001</span> through <span className="font-mono">CAP-010</span> and requirements <span className="font-mono">REQ-001</span> through <span className="font-mono">REQ-020</span>.
+              Runledger v2.0 implements MVP capabilities <span className="font-mono">CAP-001</span> through <span className="font-mono">CAP-010</span> and requirements <span className="font-mono">REQ-001</span> through <span className="font-mono">REQ-020</span>, plus v2.0 usability upgrades: spotlight onboarding tour, React Flow node editor, Motion-powered live simulation playback with speed/Skip controls, launch demand waves, visual rule builder, plain-English takeaways, and comparison charts.
             </p>
             <p>
-              Explicitly excluded from MVP: user accounts, sign-up/sign-in, cloud sync, collaboration,
+              Explicitly excluded: user accounts, sign-up/sign-in, cloud sync, collaboration,
               LLM or AI recommendations, live payment/banking/POS integrations, and unrestricted plugin execution.
             </p>
           </div>
@@ -406,9 +407,10 @@ export function DocsModal({
               Runledger is an experimentation and decision-support tool. Simulated results reflect only your configured assumptions and do not guarantee real-world outcomes.
             </p>
             <ul className="list-disc space-y-1 pl-5">
-              <li>Reproducibility holds for identical model configuration, scenario, seed, and engine version (<span className="font-mono">1.0.0</span>).</li>
+              <li>Product release is <span className="font-mono">v2.0</span>; the simulation engine reproducibility version remains <span className="font-mono">1.0.0</span> so saved seeds keep producing identical outcomes.</li>
               <li>Changes to <span className="font-mono">ENGINE_VERSION</span>, draw order, or platform floating-point behavior may alter downstream stochastic draws.</li>
-              <li>Browser <span className="font-mono">localStorage</span> retains up to 5 recent run snapshots per scenario to stay inside browser quota; export JSON files for long-term archives.</li>
+              <li>Live node animations replay sampled frames from the completed immutable event log and never recalculate or alter reported metrics—clicking <strong>Skip to Results</strong> always reveals the exact same outcome.</li>
+              <li>Browser <span className="font-mono">localStorage</span> retains up to 10 recent run snapshots per scenario; export JSON files for long-term archives.</li>
               <li>Event logs cap recorded UI rows at 1,500 per run while the engine tracks full aggregate counters up to your configured <span className="font-mono">maxEvents</span> limit.</li>
             </ul>
           </div>

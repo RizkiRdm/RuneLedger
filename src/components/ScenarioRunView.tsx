@@ -257,7 +257,10 @@ export function ScenarioRunView({
 
       {/* Right column: Configured Assumptions Form */}
       <div className="space-y-6 lg:col-span-8">
-        <div className="rounded-[14px] border border-[#e5e5e5] bg-white p-6">
+        <div
+          data-tour="scenario-assumptions"
+          className="rounded-[14px] border border-[#e5e5e5] bg-white p-6"
+        >
           <div className="flex flex-col gap-2 border-b border-[#e5e5e5] pb-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <div className="text-[12px] text-[#737373]">Configured assumptions (editable)</div>
@@ -428,6 +431,32 @@ export function ScenarioRunView({
                 onChange={(e) => setOverride('unitCost', Number(e.target.value))}
                 className="mt-1 h-9 w-full rounded-[8px] border border-[#e5e5e5] px-3 text-[14px] tabular-nums text-black focus:border-black focus:outline-none"
               />
+            </div>
+
+            <div className="sm:col-span-2 lg:col-span-3">
+              <label htmlFor="ov-pattern" className="block text-[12px] font-medium text-[#737373]">
+                Demand timing pattern
+              </label>
+              <select
+                id="ov-pattern"
+                value={ov.arrivalPattern ?? demandBase?.arrivalPattern ?? 'uniform'}
+                onChange={(e) =>
+                  onUpdateScenario(activeScenario.id, (prev) => ({
+                    ...prev,
+                    updatedAt: new Date().toISOString(),
+                    overrides: {
+                      ...prev.overrides,
+                      arrivalPattern: e.target.value as DemandSourceConfig['arrivalPattern'],
+                    },
+                  }))
+                }
+                className="mt-1 h-10 w-full rounded-[8px] border border-[#e5e5e5] bg-white px-3 text-[14px] text-black focus:border-black focus:outline-none sm:h-9"
+              >
+                <option value="uniform">Steady pace (uniform across window)</option>
+                <option value="launch_spike">Launch / flash-sale wave (60% peak surge)</option>
+                <option value="frontloaded">Busy early (front-loaded demand)</option>
+                <option value="burst">Four short bursts</option>
+              </select>
             </div>
           </div>
 

@@ -20,6 +20,7 @@ import type {
   EventRecord,
   SimulationResult,
 } from '../domain/types';
+import { buildRunTakeaway } from '../domain/insights';
 import { formatHourTime, formatMoney, formatPercent } from '../utils/format';
 import {
   BatchDistributionChart,
@@ -148,6 +149,40 @@ export function ResultsView({
           </span>
         </div>
       </div>
+
+      {/* Plain-English Takeaway (strictly derived from engine metrics) */}
+      {(() => {
+        const takeaway = buildRunTakeaway(result);
+        const cardStyle =
+          takeaway.tone === 'danger'
+            ? 'border-[#fecaca] bg-[#fef2f2] text-[#991b1b]'
+            : takeaway.tone === 'warning'
+              ? 'border-[#fde68a] bg-[#fffbeb] text-[#92400e]'
+              : 'border-[#e5e5e5] bg-white text-black';
+        const subStyle =
+          takeaway.tone === 'ok' ? 'text-[#737373]' : 'opacity-90';
+        return (
+          <section
+            aria-label="Plain-English summary takeaway"
+            className={`rounded-[14px] border p-5 ${cardStyle}`}
+          >
+            <h2 className="text-[15px] font-semibold tracking-tight">
+              {takeaway.headline}
+            </h2>
+            <p className={`mt-1 text-[13px] leading-[20px] ${subStyle}`}>
+              {takeaway.summary}
+            </p>
+            <ul className={`mt-3 space-y-1 text-[13px] leading-[19px] ${subStyle}`}>
+              {takeaway.highlights.map((line) => (
+                <li key={line} className="flex items-start gap-2">
+                  <span aria-hidden="true">·</span>
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })()}
 
       {/* Primary KPI Grid (strictly engine-computed, tabular-nums) */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">

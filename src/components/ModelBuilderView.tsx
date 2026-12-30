@@ -3,13 +3,17 @@
  * Interactive component pipeline canvas + inspector for properties, bounded rules, and invariants.
  */
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  LayoutList,
   Link2,
+  Network,
   Plus,
+  Redo2,
   Trash2,
+  Undo2,
   Unlink,
 } from 'lucide-react';
 import {
@@ -18,6 +22,10 @@ import {
   COMPONENT_TYPE_LIST,
   createComponentInstance,
 } from '../domain/components';
+import {
+  getComponentMetricPreview,
+  type FlowPlaybackVisualState,
+} from '../domain/flowAdapter';
 import type {
   BusinessModel,
   BusinessRule,
@@ -31,20 +39,36 @@ import type {
   ProcessorConfig,
   ValidationResult,
 } from '../domain/types';
-import { ALLOWED_CONTEXT_VARIABLES, validateExpression } from '../rules/expression';
+import { ALLOWED_CONTEXT_VARIABLES } from '../rules/expression';
+import { ModelFlowCanvas } from './ModelFlowCanvas';
+import { RuleExpressionEditor } from './RuleExpressionEditor';
 
 interface ModelBuilderViewProps {
   model: BusinessModel;
   validation: ValidationResult;
-  onChangeModel: (updater: (prev: BusinessModel) => BusinessModel) => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  playbackBar?: React.ReactNode;
+  playbackState?: FlowPlaybackVisualState | null;
+  isPlaybackActive?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onChangeModel: (
+    updater: (prev: BusinessModel) => BusinessModel,
+    options?: { recordHistory?: boolean; historyBaseline?: BusinessModel }
+  ) => void;
 }
-
-const NODE_WIDTH = 212;
-const NODE_HEIGHT = 104;
 
 export function ModelBuilderView({
   model,
   validation,
+  canUndo = false,
+  canRedo = false,
+  playbackBar,
+  playbackState = null,
+  isPlaybackActive = false,
+  onUndo,
+  onRedo,
   onChangeModel,
 }: ModelBuilderViewProps) {
   const [selectedId, setSelectedId] = useState<string | null>(
@@ -53,11 +77,55 @@ export function ModelBuilderView({
   const [inspectorTab, setInspectorTab] = useState<'component' | 'rules' | 'invariants'>(
     'component'
   );
+  const [viewMode, setViewMode] = useState<'diagram' | 'list'>(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      return 'list';
+    }
+    return 'diagram';
+  });
   const [pendingSource, setPendingSource] = useState<{
     componentId: string;
     portId: string;
   } | null>(null);
   const [connectMessage, setConnectMessage] = useState<string | null>(null);
+
+  const errorComponentIds = useMemo(
+    () =>
+      new Set(
+        validation.issues
+          .filter((i) => i.severity === 'error' && i.componentId)
+          .map((i) => i.componentId as string)
+      ),
+    [validation.issues]
+  );
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+        if (event.shiftKey) {
+          if (canRedo && onRedo) {
+            event.preventDefault();
+            onRedo();
+          }
+        } else if (canUndo && onUndo) {
+          event.preventDefault();
+          onUndo();
+        }
+      } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'y') {
+        if (canRedo && onRedo) {
+          event.preventDefault();
+          onRedo();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [canUndo, canRedo, onUndo, onRedo]);
 
   const selectedComp = model.components.find((c) => c.id === selectedId) ?? null;
 
@@ -198,18 +266,10 @@ export function ModelBuilderView({
   const errorCount = validation.issues.filter((i) => i.severity === 'error').length;
   const warningCount = validation.issues.filter((i) => i.severity === 'warning').length;
 
-  const canvasWidth = Math.max(
-    804,
-    ...model.components.map((c) => c.position.x + NODE_WIDTH + 32)
-  );
-  const canvasHeight = Math.max(
-    340,
-    ...model.components.map((c) => c.position.y + NODE_HEIGHT + 36)
-  );
-
   return (
-    <div className="space-y-6">
-      {/* Model metadata + validation status strip */}
+    <div className="space-y-5">
+      {/* Model metadata + validation status strip (hidden during active playback so canvas + bar fit cleanly above the fold) */}
+      {!isPlaybackActive && (
       <div className="flex flex-col gap-4 rounded-[14px] border border-[#e5e5e5] bg-white p-5 lg:flex-row lg:items-center lg:justify-between">
         <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
@@ -263,12 +323,85 @@ export function ModelBuilderView({
           )}
         </div>
       </div>
+      )}
+
+      {playbackBar}
 
       {/* Main grid: Visual Canvas + Right Inspector */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         <div className="space-y-4 xl:col-span-8">
-          {/* Component catalog toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Component catalog + Undo/Redo + View Switcher toolbar */}
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={!canUndo}
+                  onClick={onUndo}
+                  aria-label="Undo last model edit"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[#e5e5e5] bg-white px-2.5 text-[12px] font-medium text-[#171717] hover:bg-[#f5f5f5] disabled:cursor-not-allowed disabled:opacity-40 sm:h-8"
+                >
+                  <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  disabled={!canRedo}
+                  onClick={onRedo}
+                  aria-label="Redo model edit"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[#e5e5e5] bg-white px-2.5 text-[12px] font-medium text-[#171717] hover:bg-[#f5f5f5] disabled:cursor-not-allowed disabled:opacity-40 sm:h-8"
+                >
+                  <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Redo
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {pendingSource && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingSource(null);
+                      setConnectMessage('Connection canceled.');
+                    }}
+                    className="text-[12px] font-medium text-[#737373] underline underline-offset-4 hover:text-black"
+                  >
+                    Cancel wire
+                  </button>
+                )}
+                <div
+                  role="group"
+                  aria-label="Builder view mode"
+                  className="inline-flex h-9 rounded-[8px] bg-[#f5f5f5] p-0.5 sm:h-8"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('list')}
+                    className={`inline-flex items-center gap-1 rounded-[6px] px-2.5 text-[12px] font-medium transition-colors ${
+                      viewMode === 'list'
+                        ? 'bg-white text-black shadow-xs'
+                        : 'text-[#737373] hover:text-black'
+                    }`}
+                  >
+                    <LayoutList className="h-3.5 w-3.5" aria-hidden="true" />
+                    List
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('diagram')}
+                    className={`inline-flex items-center gap-1 rounded-[6px] px-2.5 text-[12px] font-medium transition-colors ${
+                      viewMode === 'diagram'
+                        ? 'bg-white text-black shadow-xs'
+                        : 'text-[#737373] hover:text-black'
+                    }`}
+                  >
+                    <Network className="h-3.5 w-3.5" aria-hidden="true" />
+                    Diagram
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="mr-1 text-[12px] font-medium text-[#737373]">
                 Add component:
@@ -278,93 +411,29 @@ export function ModelBuilderView({
                   key={type}
                   type="button"
                   onClick={() => handleAddComponent(type)}
-                  className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] border border-[#e5e5e5] bg-white px-2.5 text-[12px] font-medium text-[#171717] transition-colors hover:bg-[#f5f5f5]"
+                  className="inline-flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-[8px] border border-[#e5e5e5] bg-white px-2.5 text-[12px] font-medium text-[#171717] transition-colors hover:bg-[#f5f5f5] sm:h-8"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   {COMPONENT_CATALOG[type].label}
                 </button>
               ))}
             </div>
-            {pendingSource && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPendingSource(null);
-                  setConnectMessage('Connection canceled.');
-                }}
-                className="text-[12px] font-medium text-[#737373] underline underline-offset-4 hover:text-black"
-              >
-                Cancel wire
-              </button>
-            )}
           </div>
 
-          {/* Interactive SVG Flow Canvas */}
-          <p className="text-[12px] text-[#737373] md:hidden">
-            Swipe left or right to view all connected components.
-          </p>
-          <div className="dot-backdrop touch-pan-x overflow-x-auto rounded-[14px] border border-[#e5e5e5] bg-[#f5f5f5]">
-            <div
-              className="relative"
-              style={{ width: canvasWidth, height: canvasHeight }}
-            >
-              <svg
-                width={canvasWidth}
-                height={canvasHeight}
-                className="pointer-events-none absolute inset-0"
-                aria-hidden="true"
-              >
-                {model.connections.map((conn) => {
-                  const src = model.components.find((c) => c.id === conn.sourceComponentId);
-                  const tgt = model.components.find((c) => c.id === conn.targetComponentId);
-                  if (!src || !tgt) return null;
-                  const x1 = src.position.x + NODE_WIDTH;
-                  const y1 = src.position.y + NODE_HEIGHT / 2;
-                  const x2 = tgt.position.x;
-                  const y2 = tgt.position.y + NODE_HEIGHT / 2;
-
-                  let d: string;
-                  if (tgt.position.x >= src.position.x + NODE_WIDTH - 20) {
-                    const dx = Math.max(28, (x2 - x1) / 2);
-                    d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-                  } else {
-                    // Clean stepped wrap-around route when connecting from row 1 back to row 2
-                    const midY = (src.position.y + NODE_HEIGHT + tgt.position.y) / 2;
-                    const sx = src.position.x + NODE_WIDTH / 2;
-                    const sy = src.position.y + NODE_HEIGHT;
-                    const ex = tgt.position.x + NODE_WIDTH / 2;
-                    const ey = tgt.position.y;
-                    d = `M ${sx} ${sy} L ${sx} ${midY} L ${ex} ${midY} L ${ex} ${ey}`;
-                    return (
-                      <g key={conn.id}>
-                        <path
-                          d={d}
-                          fill="none"
-                          stroke="#737373"
-                          strokeWidth={1.5}
-                          strokeLinejoin="round"
-                        />
-                        <circle cx={ex} cy={ey} r={3} fill="#171717" />
-                      </g>
-                    );
-                  }
-                  return (
-                    <g key={conn.id}>
-                      <path
-                        d={d}
-                        fill="none"
-                        stroke="#737373"
-                        strokeWidth={1.5}
-                      />
-                      <circle cx={x2} cy={y2} r={3} fill="#171717" />
-                    </g>
-                  );
-                })}
-              </svg>
-
-              {model.components.map((comp) => {
+          <div data-tour="builder-canvas" className="space-y-3">
+          {viewMode === 'list' ? (
+            <div className="space-y-3" aria-label="Component list view">
+              {model.components.map((comp, index) => {
                 const def = COMPONENT_CATALOG[comp.type];
                 const isSelected = comp.id === selectedId;
+                const isActivePlayback = Boolean(playbackState?.activeComponentIds.has(comp.id));
+                const playbackCount = playbackState?.nodeCounts[comp.id] ?? 0;
+                const isViolation =
+                  isActivePlayback && playbackState?.outcome === 'violation';
+                const outgoing = model.connections
+                  .filter((c) => c.sourceComponentId === comp.id)
+                  .map((c) => model.components.find((m) => m.id === c.targetComponentId)?.name)
+                  .filter(Boolean);
                 const compIssues = validation.issues.filter(
                   (i) => i.componentId === comp.id && i.severity === 'error'
                 );
@@ -372,17 +441,15 @@ export function ModelBuilderView({
                 return (
                   <div
                     key={comp.id}
-                    role="group"
-                    aria-label={comp.name}
-                    style={{
-                      left: comp.position.x,
-                      top: comp.position.y,
-                      width: NODE_WIDTH,
-                      minHeight: NODE_HEIGHT,
-                    }}
-                    className={`panel-shadow absolute flex flex-col justify-between rounded-[14px] bg-white p-3 transition-shadow ${
-                      isSelected ? 'ring-2 ring-black' : ''
-                    } ${compIssues.length > 0 ? 'ring-2 ring-[#dc2626]' : ''}`}
+                    className={`rounded-[14px] border bg-white p-4 transition-colors ${
+                      compIssues.length > 0 || isViolation
+                        ? 'border-[#dc2626] ring-1 ring-[#dc2626]'
+                        : isActivePlayback
+                          ? 'border-[#0284c7] ring-1 ring-[#0284c7]'
+                          : isSelected
+                            ? 'border-black'
+                            : 'border-[#e5e5e5]'
+                    }`}
                   >
                     <button
                       type="button"
@@ -390,71 +457,124 @@ export function ModelBuilderView({
                         setSelectedId(comp.id);
                         setInspectorTab('component');
                       }}
-                      className="text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black"
+                      className="flex w-full items-start justify-between gap-3 text-left"
                     >
-                      <div className="text-[11px] font-medium text-[#737373]">
-                        {def.label}
+                      <div className="min-w-0">
+                        <div className="text-[12px] text-[#737373]">
+                          {index + 1}. {def.label}
+                        </div>
+                        <div className="mt-0.5 text-[15px] font-semibold text-black">
+                          {comp.name}
+                        </div>
+                        <div className="mt-1 text-[13px] text-[#171717] tabular-nums">
+                          {getComponentMetricPreview(comp)}
+                        </div>
+                        {outgoing.length > 0 && (
+                          <div className="mt-1.5 text-[12px] text-[#737373]">
+                            Connects to: <span className="text-[#171717]">{outgoing.join(', ')}</span>
+                          </div>
+                        )}
                       </div>
-                      <div className="mt-0.5 truncate text-[14px] font-semibold text-black">
-                        {comp.name}
-                      </div>
-                      <div className="mt-1 text-[12px] text-[#737373] tabular-nums">
-                        {getNodeMetricPreview(comp)}
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {playbackCount > 0 && (
+                          <span className="rounded-[6px] border border-[#bae6fd] bg-[#f0f9ff] px-2 py-0.5 font-mono text-[11px] font-medium text-[#0369a1] tabular-nums">
+                            {playbackCount}
+                          </span>
+                        )}
+                        <span className="rounded-[6px] bg-[#f5f5f5] px-2.5 py-1 text-[12px] font-medium text-[#171717]">
+                          {isSelected ? 'Editing' : 'Edit'}
+                        </span>
                       </div>
                     </button>
 
-                    {/* Typed Ports */}
-                    <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#e5e5e5] pt-2">
-                      <div className="flex flex-wrap gap-1">
-                        {def.ports
-                          .filter((p) => p.direction === 'in')
-                          .map((p) => (
+                    <div className="mt-3 flex flex-wrap gap-1.5 border-t border-[#e5e5e5] pt-3">
+                      {def.ports
+                        .filter((p) => p.direction === 'in')
+                        .map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => handlePortClick(comp, p.id, 'in')}
+                            className={`inline-flex h-8 items-center gap-1 rounded-[6px] border px-2.5 text-[12px] font-medium ${
+                              pendingSource
+                                ? 'border-black bg-[#f5f5f5] text-black'
+                                : 'border-[#e5e5e5] bg-white text-[#737373]'
+                            }`}
+                          >
+                            <Link2 className="h-3 w-3" aria-hidden="true" />
+                            In: {p.label}
+                          </button>
+                        ))}
+                      {def.ports
+                        .filter((p) => p.direction === 'out')
+                        .map((p) => {
+                          const activeSrc =
+                            pendingSource?.componentId === comp.id &&
+                            pendingSource?.portId === p.id;
+                          return (
                             <button
                               key={p.id}
                               type="button"
-                              onClick={() => handlePortClick(comp, p.id, 'in')}
-                              className={`inline-flex items-center gap-1 rounded-[6px] border px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
-                                pendingSource
-                                  ? 'border-black bg-[#f5f5f5] text-black'
-                                  : 'border-[#e5e5e5] bg-white text-[#737373] hover:text-black'
+                              onClick={() => handlePortClick(comp, p.id, 'out')}
+                              className={`inline-flex h-8 items-center gap-1 rounded-[6px] px-2.5 text-[12px] font-medium ${
+                                activeSrc
+                                  ? 'bg-black text-white'
+                                  : 'bg-[#f5f5f5] text-[#171717]'
                               }`}
-                              title={`Input port: ${p.label} (${p.dataType})`}
                             >
-                              <Link2 className="h-2.5 w-2.5" aria-hidden="true" />
-                              {p.label}
+                              Out: {p.label}
+                              <Link2 className="h-3 w-3" aria-hidden="true" />
                             </button>
-                          ))}
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {def.ports
-                          .filter((p) => p.direction === 'out')
-                          .map((p) => {
-                            const activeSrc =
-                              pendingSource?.componentId === comp.id &&
-                              pendingSource?.portId === p.id;
-                            return (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => handlePortClick(comp, p.id, 'out')}
-                                className={`inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
-                                  activeSrc
-                                    ? 'bg-black text-white'
-                                    : 'bg-[#f5f5f5] text-[#171717] hover:bg-[#e5e5e5]'
-                                }`}
-                                title={`Output port: ${p.label} (${p.dataType})`}
-                              >
-                                {p.label}
-                                <Link2 className="h-2.5 w-2.5" aria-hidden="true" />
-                              </button>
-                            );
-                          })}
-                      </div>
+                          );
+                        })}
                     </div>
                   </div>
                 );
               })}
             </div>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-[12px] text-[#737373]">
+                Drag nodes to rearrange (snaps to grid), scroll to zoom, and drag from a right port to a left port to connect steps.
+              </p>
+              <ModelFlowCanvas
+                model={model}
+                selectedId={selectedId}
+                errorComponentIds={errorComponentIds}
+                playback={playbackState}
+                isPlaybackActive={isPlaybackActive}
+                onSelectComponent={(id) => {
+                  setSelectedId(id);
+                  setInspectorTab('component');
+                }}
+                onMoveComponent={(id, position, commitOptions) => {
+                  onChangeModel(
+                    (prev) => ({
+                      ...prev,
+                      components: prev.components.map((c) =>
+                        c.id === id ? { ...c, position } : c
+                      ),
+                    }),
+                    commitOptions
+                  );
+                }}
+                onConnectComponents={(conn) => {
+                  onChangeModel((prev) => ({
+                    ...prev,
+                    connections: [
+                      ...prev.connections,
+                      {
+                        id: `conn-${Date.now().toString(36)}`,
+                        ...conn,
+                      },
+                    ],
+                  }));
+                }}
+                onDeleteConnection={handleRemoveConnection}
+                onConnectFeedback={(msg) => setConnectMessage(msg)}
+              />
+            </div>
+          )}
           </div>
 
           {connectMessage && (
@@ -534,7 +654,10 @@ export function ModelBuilderView({
 
         {/* Right Inspector */}
         <aside className="xl:col-span-4">
-          <div className="sticky top-20 rounded-[14px] border border-[#e5e5e5] bg-white p-5">
+          <div
+            data-tour="builder-inspector"
+            className="sticky top-20 rounded-[14px] border border-[#e5e5e5] bg-white p-5"
+          >
             <div
               role="tablist"
               aria-label="Model inspector tabs"
@@ -629,47 +752,37 @@ export function ModelBuilderView({
             {inspectorTab === 'rules' && (
               <div className="mt-5 space-y-4">
                 <p className="text-[13px] leading-5 text-[#737373]">
-                  Rules evaluate deterministically using a bounded expression language (no arbitrary code execution).
+                  Use guided dropdowns or switch to Expression mode for custom formulas (no arbitrary code execution).
                 </p>
-                {model.rules.map((rule) => {
-                  const check = validateExpression(rule.expression);
-                  return (
-                    <div
-                      key={rule.id}
-                      className="space-y-2 rounded-[10px] border border-[#e5e5e5] p-3"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="flex items-center gap-2 text-[13px] font-medium text-black">
-                          <input
-                            type="checkbox"
-                            checked={rule.enabled}
-                            onChange={(e) =>
-                              updateRule(rule.id, { enabled: e.target.checked })
-                            }
-                            className="h-4 w-4 accent-black"
-                          />
-                          {rule.name}
-                        </label>
-                        <span className="text-[11px] text-[#737373]">{rule.actionOnFalse}</span>
-                      </div>
-                      <input
-                        type="text"
-                        aria-label={`Expression for ${rule.name}`}
-                        value={rule.expression}
-                        onChange={(e) =>
-                          updateRule(rule.id, { expression: e.target.value })
-                        }
-                        className="h-8 w-full rounded-[6px] border border-[#e5e5e5] bg-[#fafafa] px-2.5 font-mono text-[12px] text-black focus:border-black focus:outline-none"
-                      />
-                      {!check.valid && (
-                        <div className="text-[12px] text-[#dc2626]">{check.error}</div>
-                      )}
-                      <p className="text-[12px] text-[#737373]">{rule.description}</p>
+                {model.rules.map((rule) => (
+                  <div
+                    key={rule.id}
+                    className="space-y-2.5 rounded-[10px] border border-[#e5e5e5] p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 text-[13px] font-medium text-black">
+                        <input
+                          type="checkbox"
+                          checked={rule.enabled}
+                          onChange={(e) =>
+                            updateRule(rule.id, { enabled: e.target.checked })
+                          }
+                          className="h-4 w-4 accent-black"
+                        />
+                        {rule.name}
+                      </label>
+                      <span className="text-[11px] text-[#737373]">{rule.actionOnFalse}</span>
                     </div>
-                  );
-                })}
+                    <RuleExpressionEditor
+                      ariaLabel={`Expression for ${rule.name}`}
+                      expression={rule.expression}
+                      onChange={(expr) => updateRule(rule.id, { expression: expr })}
+                    />
+                    <p className="text-[12px] text-[#737373]">{rule.description}</p>
+                  </div>
+                ))}
                 <div className="rounded-[10px] bg-[#f5f5f5] p-3 text-[12px] text-[#737373]">
-                  <div className="font-medium text-[#0a0a0a]">Allowed variables</div>
+                  <div className="font-medium text-[#0a0a0a]">Allowed variables (Expression mode)</div>
                   <div className="mt-1 font-mono text-[11px] leading-5">
                     {ALLOWED_CONTEXT_VARIABLES.join(', ')}
                   </div>
@@ -686,42 +799,33 @@ export function ModelBuilderView({
                 <p className="text-[13px] leading-5 text-[#737373]">
                   Invariants catch invalid states separately from ordinary rejected orders or failed payments.
                 </p>
-                {model.invariants.map((inv) => {
-                  const check = validateExpression(inv.expression);
-                  return (
-                    <div
-                      key={inv.id}
-                      className="space-y-2 rounded-[10px] border border-[#e5e5e5] p-3"
-                    >
-                      <label className="flex items-center gap-2 text-[13px] font-medium text-black">
-                        <input
-                          type="checkbox"
-                          checked={inv.enabled}
-                          onChange={(e) =>
-                            updateInvariant(inv.id, { enabled: e.target.checked })
-                          }
-                          className="h-4 w-4 accent-black"
-                        />
-                        {inv.name}
-                      </label>
+                {model.invariants.map((inv) => (
+                  <div
+                    key={inv.id}
+                    className="space-y-2.5 rounded-[10px] border border-[#e5e5e5] p-3"
+                  >
+                    <label className="flex items-center gap-2 text-[13px] font-medium text-black">
                       <input
-                        type="text"
-                        aria-label={`Expression for invariant ${inv.name}`}
-                        value={inv.expression}
+                        type="checkbox"
+                        checked={inv.enabled}
                         onChange={(e) =>
-                          updateInvariant(inv.id, { expression: e.target.value })
+                          updateInvariant(inv.id, { enabled: e.target.checked })
                         }
-                        className="h-8 w-full rounded-[6px] border border-[#e5e5e5] bg-[#fafafa] px-2.5 font-mono text-[12px] text-black focus:border-black focus:outline-none"
+                        className="h-4 w-4 accent-black"
                       />
-                      {!check.valid && (
-                        <div className="text-[12px] text-[#dc2626]">{check.error}</div>
-                      )}
-                      <div className="text-[12px] text-[#737373]">
-                        Checkpoint: {inv.checkpoint.replaceAll('_', ' ')} · Expected: {inv.expectedDescription}
-                      </div>
+                      {inv.name}
+                    </label>
+                    <RuleExpressionEditor
+                      ariaLabel={`Expression for invariant ${inv.name}`}
+                      expression={inv.expression}
+                      allowBypass={false}
+                      onChange={(expr) => updateInvariant(inv.id, { expression: expr })}
+                    />
+                    <div className="text-[12px] text-[#737373]">
+                      Checkpoint: {inv.checkpoint.replaceAll('_', ' ')} · Expected: {inv.expectedDescription}
                     </div>
-                  );
-                })}
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -729,31 +833,6 @@ export function ModelBuilderView({
       </div>
     </div>
   );
-}
-
-function getNodeMetricPreview(comp: ModelComponent): string {
-  switch (comp.type) {
-    case 'demand_source': {
-      const c = comp.config as DemandSourceConfig;
-      return `${c.totalOrders} orders / ${c.arrivalWindowHours}h`;
-    }
-    case 'inventory': {
-      const c = comp.config as InventoryConfig;
-      return `${c.initialStock} units${c.allowOversell ? ' · oversell ON' : ''}`;
-    }
-    case 'processor': {
-      const c = comp.config as ProcessorConfig;
-      return `${c.capacityPerHour} orders/hr`;
-    }
-    case 'payment': {
-      const c = comp.config as PaymentConfig;
-      return `${(c.failureProbability * 100).toFixed(1)}% fail prob`;
-    }
-    case 'ledger': {
-      const c = comp.config as LedgerConfig;
-      return `${c.currency} · fixed $${c.fixedOperatingCost}`;
-    }
-  }
 }
 
 function NumberField({
@@ -841,9 +920,10 @@ function ComponentConfigFields({
             onChange={(e) => onUpdate({ arrivalPattern: e.target.value })}
             className="mt-1 h-9 w-full rounded-[8px] border border-[#e5e5e5] bg-white px-3 text-[14px] text-black focus:border-black focus:outline-none"
           >
-            <option value="uniform">Uniform across window</option>
-            <option value="frontloaded">Front-loaded early demand</option>
-            <option value="burst">Four discrete bursts</option>
+            <option value="uniform">Steady pace (uniform)</option>
+            <option value="launch_spike">Launch / flash-sale wave (60% peak)</option>
+            <option value="frontloaded">Busy early (front-loaded)</option>
+            <option value="burst">Four short bursts</option>
           </select>
         </div>
       </div>

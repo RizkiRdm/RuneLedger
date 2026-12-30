@@ -5,8 +5,11 @@
 
 import { useState } from 'react';
 import { Play } from 'lucide-react';
+import { buildComparisonTakeaway } from '../domain/insights';
 import type { ScenarioConfig, SimulationResult } from '../domain/types';
+import { getArrivalPatternLabel } from '../rules/visualBuilder';
 import { formatMoney, formatPercent } from '../utils/format';
+import { ScenarioComparisonChart } from './Charts';
 
 interface CompareViewProps {
   scenarios: ScenarioConfig[];
@@ -73,6 +76,10 @@ export function CompareView({
     { label: 'Incoming demand', getVal: (r) => `${r.assumptions.totalOrders} orders` },
     { label: 'Processing capacity', getVal: (r) => `${r.assumptions.capacityPerHour} / hr` },
     { label: 'Payment failure prob', getVal: (r) => formatPercent(r.assumptions.failureProbability) },
+    {
+      label: 'Demand timing',
+      getVal: (r) => getArrivalPatternLabel(r.assumptions.arrivalPattern ?? 'uniform'),
+    },
     { label: 'Oversell allowed', getVal: (r) => (r.assumptions.allowOversell ? 'Yes' : 'No') },
   ];
 
@@ -139,6 +146,93 @@ export function CompareView({
           </div>
         </div>
       </div>
+
+      {/* Plain-English Comparison Takeaway + Visual Comparison Charts */}
+      {(() => {
+        const takeaway = buildComparisonTakeaway(
+          leftScenario?.name ?? 'Scenario A',
+          leftRun,
+          rightScenario?.name ?? 'Scenario B',
+          rightRun
+        );
+        if (!leftRun || !rightRun || !takeaway) return null;
+        return (
+          <>
+            <section
+              aria-label="Comparison takeaway"
+              className="rounded-[14px] border border-[#e5e5e5] bg-white p-5"
+            >
+              <h2 className="text-[15px] font-semibold tracking-tight text-black">
+                {takeaway.headline}
+              </h2>
+              <p className="mt-1 text-[13px] leading-[20px] text-[#737373]">
+                {takeaway.summary}
+              </p>
+              <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-[#171717]">
+                {takeaway.highlights.map((item) => (
+                  <li key={item} className="flex items-start gap-1.5">
+                    <span className="text-[#737373]" aria-hidden="true">·</span>
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <ScenarioComparisonChart
+                title="Order Outcomes Comparison"
+                leftLabel={leftScenario?.name ?? 'Scenario A'}
+                rightLabel={rightScenario?.name ?? 'Scenario B'}
+                items={[
+                  {
+                    label: 'Fulfilled orders',
+                    valueA: leftRun.metrics.fulfilledOrders,
+                    valueB: rightRun.metrics.fulfilledOrders,
+                    format: (v) => v.toLocaleString(),
+                  },
+                  {
+                    label: 'Rejected orders',
+                    valueA: leftRun.metrics.rejectedOrders,
+                    valueB: rightRun.metrics.rejectedOrders,
+                    format: (v) => v.toLocaleString(),
+                  },
+                  {
+                    label: 'Failed payments',
+                    valueA: leftRun.metrics.failedPayments,
+                    valueB: rightRun.metrics.failedPayments,
+                    format: (v) => v.toLocaleString(),
+                  },
+                ]}
+              />
+              <ScenarioComparisonChart
+                title="Financial Outcome Comparison"
+                leftLabel={leftScenario?.name ?? 'Scenario A'}
+                rightLabel={rightScenario?.name ?? 'Scenario B'}
+                items={[
+                  {
+                    label: 'Gross revenue',
+                    valueA: leftRun.metrics.grossRevenue,
+                    valueB: rightRun.metrics.grossRevenue,
+                    format: (v) => formatMoney(v, currency),
+                  },
+                  {
+                    label: 'Total cost',
+                    valueA: leftRun.metrics.totalCost,
+                    valueB: rightRun.metrics.totalCost,
+                    format: (v) => formatMoney(v, currency),
+                  },
+                  {
+                    label: 'Net margin',
+                    valueA: leftRun.metrics.netMargin,
+                    valueB: rightRun.metrics.netMargin,
+                    format: (v) => formatMoney(v, currency),
+                  },
+                ]}
+              />
+            </div>
+          </>
+        );
+      })()}
 
       {/* Outcomes Comparison Table */}
       <div className="overflow-x-auto rounded-[14px] border border-[#e5e5e5] bg-white">

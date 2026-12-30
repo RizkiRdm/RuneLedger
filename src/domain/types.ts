@@ -29,7 +29,7 @@ export interface DemandSourceConfig {
   totalOrders: number;
   arrivalWindowHours: number;
   orderQuantity: number;
-  arrivalPattern: 'uniform' | 'frontloaded' | 'burst';
+  arrivalPattern: 'uniform' | 'frontloaded' | 'burst' | 'launch_spike';
 }
 
 export interface InventoryConfig {
@@ -123,6 +123,7 @@ export interface ScenarioOverrides {
   unitCost?: number;
   allowOversell?: boolean;
   enforceHardCapacity?: boolean;
+  arrivalPattern?: DemandSourceConfig['arrivalPattern'];
 }
 
 export interface ScenarioConfig {
@@ -304,6 +305,7 @@ export interface AssumptionsSnapshot {
   fixedOperatingCost: number;
   allowOversell: boolean;
   enforceHardCapacity: boolean;
+  arrivalPattern?: DemandSourceConfig['arrivalPattern'];
   currency: 'USD' | 'EUR' | 'GBP';
   maxEvents: number;
   maxTimeHours: number;

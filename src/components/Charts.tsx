@@ -322,3 +322,85 @@ export function BatchDistributionChart({ summary }: { summary: BatchExperimentSu
     </svg>
   );
 }
+
+export interface ComparisonBarSeries {
+  label: string;
+  valueA: number;
+  valueB: number;
+  format: (v: number) => string;
+}
+
+export function ScenarioComparisonChart({
+  title,
+  leftLabel,
+  rightLabel,
+  items,
+}: {
+  title: string;
+  leftLabel: string;
+  rightLabel: string;
+  items: ComparisonBarSeries[];
+}) {
+  const maxAbs = Math.max(
+    1,
+    ...items.flatMap((i) => [Math.abs(i.valueA), Math.abs(i.valueB)])
+  );
+
+  return (
+    <div className="rounded-[14px] border border-[#e5e5e5] bg-white p-5">
+      <div className="space-y-1.5">
+        <h3 className="text-[14px] font-medium text-black">{title}</h3>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-[#737373]">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-[2px] bg-[#171717]" aria-hidden="true" />
+            <span className="max-w-[220px] truncate">{leftLabel}</span>
+          </span>
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-[2px] bg-[#0284c7]" aria-hidden="true" />
+            <span className="max-w-[220px] truncate">{rightLabel}</span>
+          </span>
+        </div>
+      </div>
+
+      <div className="mt-4 space-y-4">
+        {items.map((item) => {
+          const pctA = Math.min(100, (Math.abs(item.valueA) / maxAbs) * 100);
+          const pctB = Math.min(100, (Math.abs(item.valueB) / maxAbs) * 100);
+          return (
+            <div key={item.label} className="space-y-1.5">
+              <div className="flex items-baseline justify-between gap-2 text-[12px]">
+                <span className="font-medium text-black">{item.label}</span>
+                <span className="tabular-nums text-[#737373]">
+                  {item.format(item.valueA)} vs {item.format(item.valueB)}
+                </span>
+              </div>
+              <div className="space-y-1">
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#f5f5f5]">
+                  <div
+                    className={`h-full rounded-full transition-all duration-200 ${
+                      item.valueA < 0 ? 'bg-[#dc2626]' : 'bg-[#171717]'
+                    }`}
+                    style={{ width: `${pctA}%` }}
+                    role="img"
+                    aria-label={`${leftLabel} ${item.label}: ${item.format(item.valueA)}`}
+                  />
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#f5f5f5]">
+                  <div
+                    className={`h-full rounded-full transition-all duration-200 ${
+                      item.valueB < 0 ? 'bg-[#dc2626]' : 'bg-[#0284c7]'
+                    }`}
+                    style={{ width: `${pctB}%` }}
+                    role="img"
+                    aria-label={`${rightLabel} ${item.label}: ${item.format(item.valueB)}`}
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+

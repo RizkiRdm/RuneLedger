@@ -97,6 +97,7 @@ function extractAssumptions(
     fixedOperatingCost: ledger.fixedOperatingCost,
     allowOversell: ov.allowOversell ?? inventory.allowOversell,
     enforceHardCapacity: ov.enforceHardCapacity ?? processor.enforceHardCapacity,
+    arrivalPattern: ov.arrivalPattern ?? demand.arrivalPattern,
     currency: ledger.currency,
     maxEvents: scenario.maxEvents,
     maxTimeHours: scenario.maxTimeHours,
@@ -121,6 +122,24 @@ function computeArrivalTime(
     const baseHour = (burstBucket / 4) * windowHours;
     const within = ((orderIndex % Math.max(1, Math.ceil(totalOrders / 4))) * 0.01);
     return roundTime(Math.min(windowHours - 0.001, baseHour + within));
+  }
+  if (pattern === 'launch_spike') {
+    // Realistic launch / flash-sale wave: 15% warm-up, 60% peak surge, 25% taper
+    const warmupCount = Math.floor(totalOrders * 0.15);
+    const peakCount = Math.max(1, Math.floor(totalOrders * 0.6));
+    const peakStart = windowHours * 0.2;
+    const peakEnd = windowHours * 0.4;
+    if (orderIndex < warmupCount) {
+      const ratio = warmupCount <= 1 ? 0 : orderIndex / warmupCount;
+      return roundTime(ratio * peakStart);
+    }
+    if (orderIndex < warmupCount + peakCount) {
+      const ratio = peakCount <= 1 ? 0 : (orderIndex - warmupCount) / peakCount;
+      return roundTime(peakStart + ratio * (peakEnd - peakStart));
+    }
+    const tailCount = Math.max(1, totalOrders - warmupCount - peakCount);
+    const ratio = (orderIndex - warmupCount - peakCount) / tailCount;
+    return roundTime(Math.min(windowHours - 0.001, peakEnd + ratio * (windowHours - peakEnd)));
   }
   // Uniform across [0, windowHours)
   return roundTime(t * windowHours);
@@ -381,7 +400,7 @@ export function createSimulationSession(
       i,
       assumptions.totalOrders,
       assumptions.arrivalWindowHours,
-      demandCfg.arrivalPattern
+      assumptions.arrivalPattern ?? demandCfg.arrivalPattern
     );
     const orderId = `ORD-${String(i + 1).padStart(4, '0')}`;
     scheduler.schedule({

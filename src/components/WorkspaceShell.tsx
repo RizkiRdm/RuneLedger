@@ -3,14 +3,16 @@
  * No sign-up, no sign-in, no account menus, no LLM widgets.
  */
 
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   FolderOpen,
+  HelpCircle,
   Play,
   Save,
   Upload,
 } from 'lucide-react';
+import type { FlowPlaybackVisualState } from '../domain/flowAdapter';
 import type { TemplateMetadata } from '../domain/templates';
 import type {
   BusinessModel,
@@ -21,18 +23,31 @@ import type {
 } from '../domain/types';
 import { validateModel } from '../domain/validation';
 import {
+  compilePlaybackTimeline,
+  getFrameIntervalMs,
+  type PlaybackSpeed,
+  type PlaybackTimeline,
+} from '../engine/playback';
+import {
   createSimulationSession,
   runBatchExperiment,
   runSimulation,
   type SimulationSession,
 } from '../engine/simulator';
 import { csvEventHistoryExportAdapter } from '../integrations/boundary';
+import {
+  hasSeenOnboardingTour,
+  markOnboardingTourSeen,
+  ONBOARDING_TOUR_STEPS,
+} from '../onboarding/tourSteps';
 import { downloadTextFile } from '../utils/format';
 import { CompareView } from './CompareView';
 import { ImportExportModal, ProjectsModal } from './Modals';
 import { ModelBuilderView } from './ModelBuilderView';
+import { OnboardingTour } from './OnboardingTour';
 import { ResultsView } from './ResultsView';
 import { ScenarioRunView } from './ScenarioRunView';
+import { SimulationPlaybackBar } from './SimulationPlaybackBar';
 
 type WorkspaceTab = 'builder' | 'scenario' | 'results' | 'compare';
 
@@ -76,6 +91,19 @@ export function WorkspaceShell({
   const [showProjectsModal, setShowProjectsModal] = useState(false);
   const [showImportExportModal, setShowImportExportModal] = useState(false);
   const [toast, setToast] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [undoStack, setUndoStack] = useState<BusinessModel[]>([]);
+  const [redoStack, setRedoStack] = useState<BusinessModel[]>([]);
+
+  // Live node-by-node simulation animation state
+  const [playbackTimeline, setPlaybackTimeline] = useState<PlaybackTimeline | null>(null);
+  const [playbackFrameIdx, setPlaybackFrameIdx] = useState<number>(0);
+  const [playbackPaused, setPlaybackPaused] = useState<boolean>(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<PlaybackSpeed>(1);
+  const lastFinishedResultRef = useRef<SimulationResult | null>(null);
+
+  // First-time spotlight onboarding tour state
+  const [tourOpen, setTourOpen] = useState<boolean>(false);
+  const [tourStepIdx, setTourStepIdx] = useState<number>(0);
 
   const sessionRef = useRef<SimulationSession | null>(null);
   const [sessionStatus, setSessionStatus] = useState<SimulationStatus>('idle');
@@ -84,6 +112,76 @@ export function WorkspaceShell({
     queuedEvents: number;
     currentTimeHours: number;
   } | null>(null);
+
+  useEffect(() => {
+    if (!hasSeenOnboardingTour()) {
+      const t = window.setTimeout(() => setTourOpen(true), 250);
+      return () => window.clearTimeout(t);
+    }
+  }, []);
+
+  const notify = useCallback((kind: 'ok' | 'error', text: string) => {
+    setToast({ kind, text });
+    window.setTimeout(() => {
+      setToast((curr) => (curr?.text === text ? null : curr));
+    }, 3500);
+  }, []);
+
+  const finishPlaybackToResults = useCallback(
+    (skipped: boolean) => {
+      const res = lastFinishedResultRef.current;
+      setPlaybackTimeline(null);
+      setPlaybackFrameIdx(0);
+      setPlaybackPaused(false);
+      setActiveTab('results');
+      if (res) {
+        if (res.status === 'failed') {
+          notify('error', res.stopReason ?? 'Validation failed before running.');
+        } else if (res.violations.length > 0) {
+          notify('error', `Simulation finished with ${res.violations.length} invariant violation(s).`);
+        } else if (!skipped) {
+          notify('ok', `Simulation completed: ${res.metrics.fulfilledOrders} fulfilled, 0 violations.`);
+        } else {
+          notify('ok', `Skipped to results: ${res.metrics.fulfilledOrders} fulfilled.`);
+        }
+      }
+    },
+    [notify]
+  );
+
+  // Continuous playback stepper: runs until last frame finishes or user clicks Skip
+  useEffect(() => {
+    if (!playbackTimeline || playbackPaused) return;
+    const total = playbackTimeline.frames.length;
+    if (total === 0) return;
+
+    if (playbackFrameIdx >= total - 1) {
+      const dwell = window.setTimeout(() => {
+        finishPlaybackToResults(false);
+      }, 650);
+      return () => window.clearTimeout(dwell);
+    }
+
+    const intervalMs = getFrameIntervalMs(playbackSpeed, total);
+    const timer = window.setTimeout(() => {
+      setPlaybackFrameIdx((idx) => Math.min(total - 1, idx + 1));
+    }, intervalMs);
+
+    return () => window.clearTimeout(timer);
+  }, [playbackTimeline, playbackFrameIdx, playbackPaused, playbackSpeed, finishPlaybackToResults]);
+
+  const currentPlaybackFrame =
+    playbackTimeline?.frames[Math.min(playbackFrameIdx, Math.max(0, playbackTimeline.frames.length - 1))] ?? null;
+
+  const playbackVisualState: FlowPlaybackVisualState | null = useMemo(() => {
+    if (!currentPlaybackFrame) return null;
+    return {
+      activeComponentIds: new Set(currentPlaybackFrame.activeComponentIds),
+      activeEdgeIds: new Set(currentPlaybackFrame.activeEdgeIds),
+      outcome: currentPlaybackFrame.outcome,
+      nodeCounts: currentPlaybackFrame.nodeCounts,
+    };
+  }, [currentPlaybackFrame]);
 
   const activeScenario =
     activeProject.model.scenarios.find((s) => s.id === activeScenarioId) ??
@@ -102,13 +200,6 @@ export function WorkspaceShell({
     ? activeProject.batchSummariesByScenario[activeScenario.id] ?? null
     : null;
 
-  const notify = (kind: 'ok' | 'error', text: string) => {
-    setToast({ kind, text });
-    window.setTimeout(() => {
-      setToast((curr) => (curr?.text === text ? null : curr));
-    }, 3500);
-  };
-
   const recordRunResult = (scenarioId: string, result: SimulationResult) => {
     onUpdateProject(activeProject.id, (prev) => ({
       ...prev,
@@ -120,7 +211,16 @@ export function WorkspaceShell({
     }));
   };
 
-  const handleChangeModel = (updater: (prev: BusinessModel) => BusinessModel) => {
+  const handleChangeModel = (
+    updater: (prev: BusinessModel) => BusinessModel,
+    options?: { recordHistory?: boolean; historyBaseline?: BusinessModel }
+  ) => {
+    const shouldRecord = options?.recordHistory ?? true;
+    const baseline = options?.historyBaseline ?? activeProject.model;
+    if (shouldRecord) {
+      setUndoStack((prev) => [...prev.slice(-49), structuredClone(baseline)]);
+      setRedoStack([]);
+    }
     onUpdateProject(activeProject.id, (prev) => {
       const nextModel = updater(prev.model);
       return {
@@ -130,6 +230,36 @@ export function WorkspaceShell({
         model: nextModel,
       };
     });
+  };
+
+  const handleUndoModel = () => {
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    const currentSnapshot = structuredClone(activeProject.model);
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [...prev.slice(-49), currentSnapshot]);
+    onUpdateProject(activeProject.id, (prev) => ({
+      ...prev,
+      name: previous.name || prev.name,
+      updatedAt: new Date().toISOString(),
+      model: previous,
+    }));
+    notify('ok', 'Undid last model change.');
+  };
+
+  const handleRedoModel = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    const currentSnapshot = structuredClone(activeProject.model);
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [...prev.slice(-49), currentSnapshot]);
+    onUpdateProject(activeProject.id, (prev) => ({
+      ...prev,
+      name: next.name || prev.name,
+      updatedAt: new Date().toISOString(),
+      model: next,
+    }));
+    notify('ok', 'Redid model change.');
   };
 
   const handleUpdateScenario = (
@@ -185,16 +315,32 @@ export function WorkspaceShell({
     const res = runSimulation(activeProject.model, target);
     setSessionStatus(res.status);
     recordRunResult(target.id, res);
-    if (!scenarioIdOverride) {
-      setActiveTab('results');
+
+    // Silent background run when triggered from Compare tab
+    if (scenarioIdOverride) {
+      if (res.status === 'failed') {
+        notify('error', res.stopReason ?? 'Validation failed before running.');
+      } else if (res.violations.length > 0) {
+        notify('error', `Simulation finished with ${res.violations.length} invariant violation(s).`);
+      } else {
+        notify('ok', `Simulation completed: ${res.metrics.fulfilledOrders} fulfilled, 0 violations.`);
+      }
+      return;
     }
+
     if (res.status === 'failed') {
+      setActiveTab('results');
       notify('error', res.stopReason ?? 'Validation failed before running.');
-    } else if (res.violations.length > 0) {
-      notify('error', `Simulation finished with ${res.violations.length} invariant violation(s).`);
-    } else {
-      notify('ok', `Simulation completed: ${res.metrics.fulfilledOrders} fulfilled, 0 violations.`);
+      return;
     }
+
+    // Launch continuous node-by-node animation starting from the beginning node
+    lastFinishedResultRef.current = res;
+    const timeline = compilePlaybackTimeline(activeProject.model, res);
+    setPlaybackTimeline(timeline);
+    setPlaybackFrameIdx(0);
+    setPlaybackPaused(false);
+    setActiveTab('builder');
   };
 
   const handleStartStepped = () => {
@@ -292,7 +438,7 @@ export function WorkspaceShell({
       {/* Sticky 64px Header — matches DESIGN.md */}
       <header className="sticky top-0 z-30 h-16 border-b border-[#e5e5e5] bg-white">
         <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
+          <div data-tour="header-project" className="flex min-w-0 items-center gap-1.5 sm:gap-3">
             <button
               type="button"
               onClick={onBackToLanding}
@@ -319,6 +465,19 @@ export function WorkspaceShell({
             {installButton}
             <button
               type="button"
+              onClick={() => {
+                setTourStepIdx(0);
+                setTourOpen(true);
+              }}
+              aria-label="Replay guided tour"
+              title="Start guided tour"
+              className="inline-flex h-10 w-10 items-center justify-center gap-1.5 rounded-[8px] border border-[#e5e5e5] bg-white text-[13px] font-medium text-[#171717] hover:bg-[#f5f5f5] sm:h-8 sm:w-auto sm:px-2.5"
+            >
+              <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden md:inline">Guide</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowImportExportModal(true)}
               className="hidden h-8 items-center gap-1.5 rounded-[8px] border border-[#e5e5e5] bg-white px-2.5 text-[13px] font-medium text-[#171717] hover:bg-[#f5f5f5] md:inline-flex"
             >
@@ -336,6 +495,7 @@ export function WorkspaceShell({
             </button>
             <button
               type="button"
+              data-tour="header-run"
               disabled={!validation.valid}
               onClick={() => handleRunFull()}
               className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[26px] bg-black px-3 text-[13px] font-medium text-[#fafafa] transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-40 sm:h-[35px] sm:px-3.5"
@@ -360,6 +520,7 @@ export function WorkspaceShell({
         <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div
             role="tablist"
+            data-tour="workspace-tabs"
             aria-label="Workspace sections"
             className="flex h-9 w-full items-center gap-1 overflow-x-auto rounded-[10px] bg-[#f5f5f5] p-1 sm:w-auto"
           >
@@ -410,6 +571,26 @@ export function WorkspaceShell({
           <ModelBuilderView
             model={activeProject.model}
             validation={validation}
+            canUndo={undoStack.length > 0}
+            canRedo={redoStack.length > 0}
+            isPlaybackActive={Boolean(playbackTimeline)}
+            playbackState={playbackVisualState}
+            playbackBar={
+              playbackTimeline && currentPlaybackFrame ? (
+                <SimulationPlaybackBar
+                  frame={currentPlaybackFrame}
+                  totalFrames={playbackTimeline.frames.length}
+                  isPaused={playbackPaused}
+                  speed={playbackSpeed}
+                  scenarioName={playbackTimeline.scenarioName}
+                  onTogglePause={() => setPlaybackPaused((p) => !p)}
+                  onChangeSpeed={(s) => setPlaybackSpeed(s)}
+                  onSkip={() => finishPlaybackToResults(true)}
+                />
+              ) : undefined
+            }
+            onUndo={handleUndoModel}
+            onRedo={handleRedoModel}
             onChangeModel={handleChangeModel}
           />
         )}
@@ -527,6 +708,18 @@ export function WorkspaceShell({
           }}
         />
       )}
+
+      <OnboardingTour
+        isOpen={tourOpen}
+        steps={ONBOARDING_TOUR_STEPS}
+        stepIndex={tourStepIdx}
+        onStepChange={setTourStepIdx}
+        onSelectTab={(tab) => setActiveTab(tab)}
+        onComplete={() => {
+          markOnboardingTourSeen();
+          setTourOpen(false);
+        }}
+      />
     </div>
   );
 }
